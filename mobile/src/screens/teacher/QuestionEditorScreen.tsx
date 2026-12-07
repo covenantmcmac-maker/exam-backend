@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Image,
+  Platform,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -8,12 +10,17 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import * as ImagePicker from 'expo-image-picker';
 import { Button, Card, ErrorNote, Field, Loading } from '../../components/ui';
+import { useDialog } from '../../components/Dialog';
 import { questionsApi } from '../../api/endpoints';
+import { imageUrl } from '../../api/types';
+import { API_BASE_URL } from '../../config';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
 import type { QuestionType } from '../../api/types';
+import type { UploadableFile } from '../../api/client';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -32,6 +39,7 @@ const DIFFICULTIES = ['easy', 'medium', 'hard'] as const;
 export default function QuestionEditorScreen({ route, navigation }: Props) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
+  const dialog = useDialog();
   const questionId = route.params?.questionId;
   const isEdit = !!questionId;
 
@@ -44,6 +52,12 @@ export default function QuestionEditorScreen({ route, navigation }: Props) {
   const [difficulty, setDifficulty] = useState<(typeof DIFFICULTIES)[number]>('medium');
   const [subject, setSubject] = useState('');
   const [explanation, setExplanation] = useState('');
+
+  /** Local file:// URI of an image the teacher picked but hasn't uploaded yet. */
+  const [imageUri, setImageUri] = useState<string | null>(null);
+  /** Uploaded image URL (server path like /uploads/abc.jpg) stored on the question. */
+  const [imagePath, setImagePath] = useState<string | null>(null);
+  const [uploadingImage, setUploadingImage] = useState(false);
 
   const [loading, setLoading] = useState(isEdit);
   const [saving, setSaving] = useState(false);
@@ -69,6 +83,7 @@ export default function QuestionEditorScreen({ route, navigation }: Props) {
         setDifficulty((q.difficulty as (typeof DIFFICULTIES)[number]) || 'medium');
         setSubject(q.subject || '');
         setExplanation(q.explanation || '');
+        setImagePath(q.image || null);
         setCorrectAnswer(q.correctAnswer || '');
         if (q.options?.length) {
           setOptions(q.options.map((o) => o.text));
@@ -103,6 +118,58 @@ export default function QuestionEditorScreen({ route, navigation }: Props) {
   const setOption = (i: number, value: string) =>
     setOptions((prev) => prev.map((o, idx) => (idx === i ? value : o)));
 
+  const pickImage = async () => {
+    try {
+      const result = await ImagePicker.launchImageLibraryAsync({
+        mediaTypes: ImagePicker.MediaTypeOptions.Images,
+        allowsEditing: true,
+        aspect: [4, 3],
+        quality: 0.8,
+      });
+      if (result.canceled || !result.assets?.[0]) return;
+      setImageUri(result.assets[0].uri);
+      // A freshly picked image replaces any previously uploaded URL.
+      setImagePath(null);
+      setError(null);
+    } catch (e) {
+      void dialog.notify(
+        'Could not pick image',
+        e instanceof Error ? e.message : 'The image picker failed.'
+      );
+    }
+  };
+
+  const uploadPickedImage = async () => {
+    if (!imageUri) return;
+    setUploadingImage(true);
+    setError(null);
+    try {
+      const file: UploadableFile =
+        Platform.OS === 'web'
+          ? new File(
+              [await (await fetch(imageUri)).blob()],
+              'question-image.jpg',
+              { type: 'image/jpeg' }
+            )
+          : { uri: imageUri, name: 'question-image.jpg', type: 'image/jpeg' };
+      const res = await questionsApi.uploadImage(file);
+      setImagePath(res.url);
+      setImageUri(null);
+    } catch (e) {
+      setError(
+        e instanceof Error ? e.message : 'Image upload failed. Please try again.'
+      );
+    } finally {
+      setUploadingImage(false);
+    }
+  };
+
+  const removeImage = () => {
+    setImageUri(null);
+    setImagePath(null);
+    setError(null);
+  };
+
   const save = async () => {
     if (!text.trim()) {
       setError('Enter the question text.');
@@ -116,6 +183,7 @@ export default function QuestionEditorScreen({ route, navigation }: Props) {
       difficulty,
       subject: subject.trim(),
       explanation: explanation.trim(),
+      image: imagePath || undefined,
     };
 
     if (isChoice) {
@@ -191,6 +259,55 @@ export default function QuestionEditorScreen({ route, navigation }: Props) {
               );
             })}
           </View>
+        </Card>
+
+        <Card>
+          <Text style={styles.section}>Image (optional)</Text>
+          {imageUri || imagePath ? (
+            <View style={styles.imageCard}>
+              <Image
+                source={{
+                  uri: imageUri ?? imagePath!,
+                }}
+                style={styles.imagePreview}
+              />
+              <View style={styles.imageControls}>
+                {imageUri && (
+                  <Button
+                    title="Upload image"
+                    variant="ghost"
+                    size="sm"
+                    loading={uploadingImage}
+                    onPress={uploadPickedImage}
+                  />
+                )}
+                {imagePath && !imageUri && (
+                  <Button
+                    title="Remove"
+                    variant="ghost"
+                    size="sm"
+                    onPress={removeImage}
+                  />
+                )}
+                <Button
+                  title="Change image"
+                  variant="ghost"
+                  size="sm"
+                  onPress={pickImage}
+                />
+              </View>
+            </View>
+          ) : (
+            <Button
+              title="Add image"
+              variant="ghost"
+              size="sm"
+              onPress={pickImage}
+            />
+          )}
+          <Text style={styles.hint}>
+            JPG, PNG, WebP or GIF (max 5 MB). Uploaded when you save the question.
+          </Text>
         </Card>
 
         <Card>
@@ -359,4 +476,15 @@ const makeStyles = (colors: Colors) =>
   },
   optionInputOn: { borderColor: colors.success, backgroundColor: colors.successLight },
   detailRow: { flexDirection: 'row', gap: spacing.md },
+
+  imageCard: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
+  imagePreview: {
+    width: 120,
+    height: 90,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+  },
+  imageControls: { flexDirection: 'row', gap: spacing.sm, flex: 1 },
 });

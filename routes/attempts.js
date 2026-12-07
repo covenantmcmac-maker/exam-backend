@@ -9,9 +9,28 @@ router.post('/start', auth, async (req, res) => {
   try {
     const { examId } = req.body;
 
+    if (!examId) {
+      return res.status(400).json({ message: 'Exam ID is required' });
+    }
+
     const exam = await Exam.findById(examId);
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
+    }
+
+    // Enforce the same rules as /join — previously anyone with the exam ID
+    // could start an unpublished, out-of-window, or over-limit attempt.
+    const isOwner = exam.creator.toString() === req.user._id.toString();
+    if (!exam.settings.isPublished && !isOwner && req.user.role !== 'admin') {
+      return res.status(404).json({ message: 'Exam not found' });
+    }
+
+    const now = new Date();
+    if (exam.settings.startDate && now < new Date(exam.settings.startDate)) {
+      return res.status(400).json({ message: 'Exam has not started yet' });
+    }
+    if (exam.settings.endDate && now > new Date(exam.settings.endDate)) {
+      return res.status(400).json({ message: 'Exam has ended' });
     }
 
     const existingAttempt = await ExamAttempt.findOne({
@@ -22,6 +41,15 @@ router.post('/start', auth, async (req, res) => {
 
     if (existingAttempt) {
       return res.json({ message: 'Resuming attempt', attempt: existingAttempt });
+    }
+
+    const attemptCount = await ExamAttempt.countDocuments({
+      exam: examId,
+      student: req.user._id,
+      status: { $ne: 'in-progress' }
+    });
+    if (attemptCount >= (exam.settings.maxAttempts || 1)) {
+      return res.status(400).json({ message: 'Maximum attempts reached' });
     }
 
     const attempt = new ExamAttempt({
@@ -124,11 +152,15 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
     attempt.percentage = attempt.totalPoints > 0
       ? (totalScore / attempt.totalPoints) * 100
       : 0;
-    attempt.status = 'completed';
     attempt.completedAt = new Date();
     attempt.timeSpent = Math.floor(
       (attempt.completedAt - attempt.startedAt) / 1000
     );
+
+    // Server-side timer enforcement: submissions arriving well past the
+    // duration are marked timed-out (60s grace for network/client lag).
+    const durationSec = (exam.settings.duration || 60) * 60;
+    attempt.status = attempt.timeSpent > durationSec + 60 ? 'timed-out' : 'completed';
 
     await attempt.save();
 
@@ -141,7 +173,8 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
         totalPoints: attempt.totalPoints,
         percentage: attempt.percentage.toFixed(2),
         timeSpent: attempt.timeSpent,
-        passed: attempt.score >= exam.settings.passingMarks
+        // passingMarks is a percentage (matches stats + app UI), not raw points.
+        passed: attempt.percentage >= (exam.settings.passingMarks || 0)
       });
     } else {
       res.json({
@@ -177,26 +210,46 @@ router.patch('/:attemptId/grade', auth, authorize('teacher', 'admin'), async (re
   try {
     const { grades } = req.body;
 
+    if (!Array.isArray(grades)) {
+      return res.status(400).json({ message: 'Grades array is required' });
+    }
+
     const attempt = await ExamAttempt.findById(req.params.attemptId);
     if (!attempt) {
       return res.status(404).json({ message: 'Attempt not found' });
     }
 
-    let additionalScore = 0;
+    // Teachers may only grade attempts on their own exams.
+    if (req.user.role === 'teacher') {
+      const exam = await Exam.findOne({
+        _id: attempt.exam,
+        creator: req.user._id
+      });
+      if (!exam) {
+        return res.status(403).json({ message: 'Not authorized to grade this attempt' });
+      }
+    }
 
     for (const grade of grades) {
+      const points = Number(grade.pointsEarned);
+      if (Number.isNaN(points) || points < 0) continue;
       const answerIndex = attempt.answers.findIndex(
         a => a.question.toString() === grade.questionId
       );
       if (answerIndex !== -1) {
-        attempt.answers[answerIndex].pointsEarned = grade.pointsEarned;
-        attempt.answers[answerIndex].isCorrect = grade.pointsEarned > 0;
-        additionalScore += grade.pointsEarned;
+        attempt.answers[answerIndex].pointsEarned = points;
+        attempt.answers[answerIndex].isCorrect = points > 0;
       }
     }
 
-    attempt.score += additionalScore;
-    attempt.percentage = (attempt.score / attempt.totalPoints) * 100;
+    // Recompute from the answers instead of adding on top — re-grading an
+    // attempt previously inflated the score on every save.
+    attempt.score = attempt.answers.reduce(
+      (sum, a) => sum + (a.pointsEarned || 0), 0
+    );
+    attempt.percentage = attempt.totalPoints > 0
+      ? (attempt.score / attempt.totalPoints) * 100
+      : 0;
     attempt.status = 'graded';
 
     await attempt.save();

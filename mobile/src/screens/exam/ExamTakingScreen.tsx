@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BackHandler,
+  Image,
   Pressable,
   ScrollView,
   StyleSheet,
@@ -12,6 +13,8 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Loading } from '../../components/ui';
 import { useDialog } from '../../components/Dialog';
 import { attemptsApi, examsApi } from '../../api/endpoints';
+import { imageUrl } from '../../api/types';
+import { API_BASE_URL } from '../../config';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
@@ -111,6 +114,42 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
     };
   }, [examId]);
 
+  /* ---------------------------------------------------------- answer saving */
+  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  const answersRef = useRef(answers);
+  answersRef.current = answers;
+
+  const persistAnswer = useCallback(
+    (questionId: string, payload: { selectedOption?: number; textAnswer?: string }) => {
+      const id = attemptIdRef.current;
+      if (!id) return Promise.resolve();
+      return attemptsApi.saveAnswer(id, { questionId, ...payload }).catch(() => {
+        /* Answer stays in local state; retried on the next change/submit. */
+      });
+    },
+    []
+  );
+
+  /**
+   * Flush every answer to the server before submitting. Text answers are
+   * debounced (700ms), so without this, typing and hitting Submit quickly
+   * would grade an exam missing the last answer.
+   */
+  const flushAnswers = useCallback(async () => {
+    Object.values(saveTimers.current).forEach(clearTimeout);
+    saveTimers.current = {};
+    const id = attemptIdRef.current;
+    if (!id) return;
+    await Promise.all(
+      Object.entries(answersRef.current).map(([questionId, a]) =>
+        persistAnswer(questionId, {
+          ...(a.option !== undefined ? { selectedOption: a.option } : {}),
+          ...(a.text !== undefined ? { textAnswer: a.text } : {}),
+        })
+      )
+    );
+  }, [persistAnswer]);
+
   /* ----------------------------------------------------------------- submit */
   const doSubmit = useCallback(
     async (auto: boolean) => {
@@ -120,6 +159,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       setSubmitting(true);
 
       try {
+        await flushAnswers();
         const res = await attemptsApi.submit(id);
         navigation.replace('ExamResult', {
           showResults: res.showResults,
@@ -139,7 +179,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
         );
       }
     },
-    [dialog, exam?.title, navigation]
+    [dialog, exam?.title, flushAnswers, navigation]
   );
 
   /* ------------------------------------------------------------------ timer */
@@ -192,20 +232,6 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       unsub();
     };
   }, [dialog, navigation]);
-
-  /* ---------------------------------------------------------- answer saving */
-  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-
-  const persistAnswer = useCallback(
-    (questionId: string, payload: { selectedOption?: number; textAnswer?: string }) => {
-      const id = attemptIdRef.current;
-      if (!id) return;
-      attemptsApi.saveAnswer(id, { questionId, ...payload }).catch(() => {
-        /* Answer stays in local state; retried on the next change/submit. */
-      });
-    },
-    []
-  );
 
   const chooseOption = (questionId: string, optionIndex: number) => {
     setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], option: optionIndex } }));
@@ -346,6 +372,12 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
           <Text style={styles.qType}>{q.questionType.replace('-', ' ')}</Text>
         </View>
 
+        {q.image && (
+          <Image
+            source={{ uri: imageUrl(q.image, API_BASE_URL) }}
+            style={styles.questionImage}
+          />
+        )}
         <Text style={styles.questionText}>{q.questionText}</Text>
 
         {isText ? (
@@ -480,6 +512,15 @@ const makeStyles = (colors: Colors) =>
   pointsRow: { flexDirection: 'row', alignItems: 'center', gap: spacing.md },
   points: { fontSize: 12, fontWeight: '700', color: colors.primary },
   qType: { fontSize: 12, color: colors.textLight, textTransform: 'capitalize' },
+  questionImage: {
+    width: '100%',
+    height: 200,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.bg,
+    marginBottom: spacing.md,
+  },
   questionText: {
     fontSize: 19,
     fontWeight: '600',

@@ -3,6 +3,8 @@ const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { auth } = require('../middleware/auth');
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 // REGISTER
 router.post('/register', async (req, res) => {
   try {
@@ -12,12 +14,24 @@ router.post('/register', async (req, res) => {
       return res.status(400).json({ message: 'Please fill all fields' });
     }
 
-    const existingUser = await User.findOne({ email });
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
+    }
+
+    // Never let the public endpoint mint privileged accounts. Admins are
+    // created via POST /api/admin/create-admin by an existing admin.
+    const requestedRole = role || 'student';
+    if (!['student', 'teacher'].includes(requestedRole)) {
+      return res.status(400).json({ message: 'Invalid role' });
+    }
+
+    const existingUser = await User.findOne({ email: normalizedEmail });
     if (existingUser) {
       return res.status(400).json({ message: 'Email already registered' });
     }
 
-    const user = new User({ name, email, password, role: role || 'student' });
+    const user = new User({ name, email: normalizedEmail, password, role: requestedRole });
     await user.save();
 
     const token = jwt.sign(
@@ -51,7 +65,7 @@ router.post('/login', async (req, res) => {
       return res.status(400).json({ message: 'Please enter email and password' });
     }
 
-    const user = await User.findOne({ email });
+    const user = await User.findOne({ email: String(email).trim().toLowerCase() });
     if (!user) {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
@@ -97,17 +111,22 @@ router.post('/guest-register', async (req, res) => {
   try {
     const { name, email, examCode } = req.body;
 
-    if (!name || !email) {
+    if (!name || !email || !examCode) {
       return res.status(400).json({
-        message: 'Please enter your name and email'
+        message: 'Please enter your name, email and exam code'
       });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    if (!EMAIL_RE.test(normalizedEmail)) {
+      return res.status(400).json({ message: 'Please enter a valid email address' });
     }
 
     const Exam = require('../models/Exam');
     const ExamAttempt = require('../models/ExamAttempt');
 
     const exam = await Exam.findOne({
-      accessCode: examCode.toUpperCase(),
+      accessCode: String(examCode).trim().toUpperCase(),
       'settings.isPublished': true
     });
 
@@ -117,17 +136,23 @@ router.post('/guest-register', async (req, res) => {
       });
     }
 
-    let user = await User.findOne({ email });
-
-    if (!user) {
-      user = new User({
-        name,
-        email,
-        password: 'guest_' + Date.now() + '_' + Math.random().toString(36),
-        role: 'student'
+    // Security: never issue a session for an email that already belongs to
+    // a registered account — that would let anyone who knows an email plus
+    // the exam code take over that account. Existing users must log in.
+    const existingUser = await User.findOne({ email: normalizedEmail });
+    if (existingUser) {
+      return res.status(400).json({
+        message: 'This email is already registered. Please log in with your password instead.'
       });
-      await user.save();
     }
+
+    const user = new User({
+      name,
+      email: normalizedEmail,
+      password: 'guest_' + Date.now() + '_' + Math.random().toString(36),
+      role: 'student'
+    });
+    await user.save();
 
     const existingAttempt = await ExamAttempt.findOne({
       exam: exam._id,

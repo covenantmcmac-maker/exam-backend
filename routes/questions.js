@@ -12,6 +12,34 @@ const upload = multer({
   limits: { fileSize: 10 * 1024 * 1024 }
 });
 
+// Question images: stored under uploads/ and served by server.js at
+// /uploads/<filename>. Random names + extension derived from the validated
+// mimetype — never from the client-supplied filename.
+const IMAGE_MIME_EXT = {
+  'image/jpeg': '.jpg',
+  'image/png': '.png',
+  'image/webp': '.webp',
+  'image/gif': '.gif'
+};
+
+const imageUpload = multer({
+  storage: multer.diskStorage({
+    destination: (req, file, cb) => {
+      fs.mkdirSync('uploads', { recursive: true });
+      cb(null, 'uploads/');
+    },
+    filename: (req, file, cb) => {
+      const ext = IMAGE_MIME_EXT[file.mimetype] || '.img';
+      cb(null, require('crypto').randomBytes(16).toString('hex') + ext);
+    }
+  }),
+  limits: { fileSize: 5 * 1024 * 1024 },
+  fileFilter: (req, file, cb) => {
+    if (IMAGE_MIME_EXT[file.mimetype]) cb(null, true);
+    else cb(new Error('Only JPG, PNG, WebP or GIF images are allowed'));
+  }
+});
+
 const processQuestions = (rawQuestions, userId) => {
   return rawQuestions.map(row => {
     const type = (
@@ -130,6 +158,35 @@ const parseWordDocument = async (filePath, userId) => {
   return questions.filter(q => q.questionText !== '');
 };
 
+// UPLOAD QUESTION IMAGE
+// Returns the public URL to store on question.image. The file is saved
+// immediately; if the teacher never saves the question, the orphaned file
+// is harmless (same behaviour as bulk-upload temp files).
+router.post(
+  '/image-upload',
+  auth,
+  authorize('teacher', 'admin'),
+  (req, res, next) => {
+    imageUpload.single('file')(req, res, (err) => {
+      if (err) return res.status(400).json({ message: err.message });
+      next();
+    });
+  },
+  async (req, res) => {
+    try {
+      if (!req.file) {
+        return res.status(400).json({ message: 'Please upload an image file' });
+      }
+      res.status(201).json({ url: `/uploads/${req.file.filename}` });
+    } catch (error) {
+      if (req.file && fs.existsSync(req.file.path)) {
+        fs.unlinkSync(req.file.path);
+      }
+      res.status(400).json({ message: error.message || 'Error uploading image' });
+    }
+  }
+);
+
 // BULK UPLOAD
 router.post(
   '/bulk-upload',
@@ -231,11 +288,26 @@ router.post(
   }
 );
 
+// Fields a teacher may set on a question. `creator` and `_id` are never
+// accepted from the client — spreading req.body allowed ownership transfer.
+const QUESTION_FIELDS = [
+  'questionText', 'questionType', 'options', 'correctAnswer', 'points',
+  'difficulty', 'subject', 'category', 'tags', 'explanation', 'image'
+];
+
+const pickQuestionFields = (body) => {
+  const out = {};
+  for (const key of QUESTION_FIELDS) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
+  return out;
+};
+
 // CREATE SINGLE QUESTION
 router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const question = new Question({
-      ...req.body,
+      ...pickQuestionFields(req.body),
       creator: req.user._id
     });
     await question.save();
@@ -276,7 +348,7 @@ router.put('/:id', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const question = await Question.findOneAndUpdate(
       { _id: req.params.id, creator: req.user._id },
-      req.body,
+      pickQuestionFields(req.body),
       { new: true }
     );
     if (!question) {

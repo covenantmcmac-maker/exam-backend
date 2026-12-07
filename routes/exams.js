@@ -221,12 +221,37 @@ router.get('/:id/take', auth, async (req, res) => {
       return res.status(404).json({ message: 'Exam not found' });
     }
 
+    // Unpublished exams are only visible to their creator (and admins).
+    const isOwner = exam.creator.toString() === req.user._id.toString();
+    if (!exam.settings.isPublished && !isOwner && req.user.role !== 'admin') {
+      return res.status(404).json({ message: 'Exam not found' });
+    }
+
     let questions = [...exam.questions];
     if (exam.settings.shuffleQuestions) {
       questions = questions.sort(() => Math.random() - 0.5);
     }
 
-    res.json({ ...exam.toObject(), questions });
+    // Security: strip the answer key before sending questions to a student.
+    // `select: '-correctAnswer'` alone still leaks `options[].isCorrect`,
+    // which reveals the correct option in the network response.
+    const safeQuestions = questions.map((entry) => {
+      const obj = entry.toObject ? entry.toObject() : { ...entry };
+      const q = obj.question;
+      if (q && typeof q === 'object') {
+        delete q.correctAnswer;
+        delete q.explanation;
+        if (Array.isArray(q.options)) {
+          q.options = q.options.map((o) => ({ text: o.text }));
+          if (exam.settings.shuffleOptions) {
+            q.options = q.options.sort(() => Math.random() - 0.5);
+          }
+        }
+      }
+      return obj;
+    });
+
+    res.json({ ...exam.toObject(), questions: safeQuestions });
   } catch (error) {
     res.status(500).json({ message: 'Error fetching exam' });
   }

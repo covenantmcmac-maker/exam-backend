@@ -51,4 +51,8 @@ const examAttemptSchema = new mongoose.Schema({
   timeSpent: Number
 });
 
+// Hot paths: start/submit/my-attempts all filter by exam + student + status.
+examAttemptSchema.index({ exam: 1, student: 1, status: 1 });
+examAttemptSchema.index({ student: 1, status: 1 });
+
 module.exports = mongoose.model('ExamAttempt', examAttemptSchema);

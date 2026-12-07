@@ -124,6 +124,9 @@ export const questionsApi = {
 
   bulkUpload: (file: UploadableFile) =>
     uploadFile<{ message: string; count: number }>('/api/questions/bulk-upload', file),
+
+  uploadImage: (file: UploadableFile) =>
+    uploadFile<{ url: string }>('/api/questions/image-upload', file),
 };
 
 /* -------------------------------------------------------------- attempts */

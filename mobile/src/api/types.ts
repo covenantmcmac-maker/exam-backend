@@ -38,6 +38,17 @@ export interface Question {
   createdAt?: string;
 }
 
+/**
+ * Resolves a question's `image` field (a path like `/uploads/abc.jpg`) into
+ * an absolute URL against the API base. Returns `undefined` when there is no
+ * image; absolute URLs pass straight through.
+ */
+export function imageUrl(image: string | undefined, baseUrl: string): string | undefined {
+  if (!image) return undefined;
+  if (/^https?:\/\//i.test(image)) return image;
+  return baseUrl.replace(/\/+$/, '') + image;
+}
+
 export interface ExamSettings {
   duration: number;
   totalMarks: number;
