@@ -1,17 +1,13 @@
 import React, { useCallback, useMemo, useState } from 'react';
 import { FlatList, RefreshControl, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { useFocusEffect, useNavigation } from '@react-navigation/native';
-import type { NavigationProp } from '@react-navigation/native';
-import { Button, Card, EmptyState, Loading } from '../../components/ui';
-import { useDialog } from '../../components/Dialog';
+import { useFocusEffect } from '@react-navigation/native';
+import { Card, EmptyState, Loading } from '../../components/ui';
 import { attemptsApi } from '../../api/endpoints';
-import { buildCsv, downloadCsv } from '../../utils/csv';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
 import type { ExamAttempt } from '../../api/types';
-import type { RootStackParamList } from '../../navigation/types';
 
 function formatDuration(seconds?: number) {
   if (!seconds && seconds !== 0) return '—';
@@ -31,16 +27,9 @@ function formatDate(iso?: string) {
   });
 }
 
-function canSeeScore(item: ExamAttempt) {
-  const exam = typeof item.exam === 'object' ? item.exam : null;
-  return exam?.settings?.showResults !== false && item.percentage !== undefined && item.score !== undefined;
-}
-
 export default function ResultsScreen() {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const navigation = useNavigation<NavigationProp<RootStackParamList>>();
-  const dialog = useDialog();
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
@@ -70,55 +59,11 @@ export default function ResultsScreen() {
     setRefreshing(false);
   };
 
-  /**
-   * Export the student's own exam history as CSV.
-   *
-   * Scores the teacher has chosen to hide are exported as "Hidden" rather
-   * than as a number, so the download can never leak a result the app itself
-   * refuses to show on screen.
-   */
-  const downloadResults = () => {
-    const csv = buildCsv(
-      ['Exam', 'Subject', 'Score', 'Total points', 'Percentage', 'Status', 'Completed', 'Time spent'],
-      attempts.map((item) => {
-        const exam = typeof item.exam === 'object' ? item.exam : null;
-        const visible = canSeeScore(item);
-        return [
-          exam?.title || 'Exam',
-          exam?.subject || '',
-          visible ? item.score ?? 0 : 'Hidden',
-          visible ? item.totalPoints ?? 0 : 'Hidden',
-          visible ? `${Math.round(item.percentage || 0)}%` : 'Hidden',
-          item.status,
-          item.completedAt ? new Date(item.completedAt).toLocaleString() : '',
-          formatDuration(item.timeSpent),
-        ];
-      })
-    );
-
-    const ok = downloadCsv('my-exam-results.csv', csv);
-    if (!ok) {
-      void dialog.notify(
-        'Download unavailable',
-        'CSV downloads are available in the web/PWA version. Open the app in a browser to download your results.'
-      );
-    }
-  };
-
   if (loading) return <Loading text="Loading your results…" />;
 
   return (
     <SafeAreaView style={styles.safe} edges={['top']}>
-      <View style={styles.titleRow}>
-        <Text style={styles.title}>My results</Text>
-        <Button
-          title="Download CSV"
-          variant="ghost"
-          size="sm"
-          disabled={attempts.length === 0}
-          onPress={downloadResults}
-        />
-      </View>
+      <Text style={styles.title}>My results</Text>
 
       <FlatList
         data={attempts}
@@ -131,16 +76,14 @@ export default function ResultsScreen() {
           <EmptyState
             icon="📊"
             title={error ? 'Something went wrong' : 'No results yet'}
-            subtitle={error || 'Once you complete an exam, your history appears here.'}
+            subtitle={error || 'Once you complete an exam, your score appears here.'}
           />
         }
         renderItem={({ item }) => {
           const exam = typeof item.exam === 'object' ? item.exam : null;
-          const scoreVisible = canSeeScore(item);
           const pct = Math.round(item.percentage || 0);
           const passMark = exam?.settings?.passingMarks ?? 50;
           const passed = pct >= passMark;
-          const canReview = item.canReview || exam?.settings?.allowReview;
 
           return (
             <Card>
@@ -149,79 +92,49 @@ export default function ResultsScreen() {
                   <Text style={styles.examTitle}>{exam?.title || 'Exam'}</Text>
                   {!!exam?.subject && <Text style={styles.subject}>{exam.subject}</Text>}
                 </View>
-                {scoreVisible ? (
-                  <View
-                    style={[
-                      styles.pctPill,
-                      { backgroundColor: passed ? colors.successLight : colors.dangerLight },
-                    ]}
+                <View
+                  style={[
+                    styles.pctPill,
+                    { backgroundColor: passed ? colors.successLight : colors.dangerLight },
+                  ]}
+                >
+                  <Text
+                    style={[styles.pctText, { color: passed ? colors.success : colors.danger }]}
                   >
-                    <Text
-                      style={[styles.pctText, { color: passed ? colors.success : colors.danger }]}
-                    >
-                      {pct}%
-                    </Text>
-                  </View>
-                ) : (
-                  <View style={[styles.pctPill, { backgroundColor: colors.primaryLight }]}>
-                    <Text style={[styles.pctText, { color: colors.primary }]}>Hidden</Text>
-                  </View>
-                )}
+                    {pct}%
+                  </Text>
+                </View>
               </View>
 
-              {scoreVisible ? (
-                <>
-                  <View style={styles.bar}>
-                    <View
-                      style={[
-                        styles.barFill,
-                        {
-                          width: `${Math.min(100, Math.max(0, pct))}%`,
-                          backgroundColor: passed ? colors.success : colors.danger,
-                        },
-                      ]}
-                    />
-                  </View>
-
-                  <View style={styles.metaRow}>
-                    <Text style={styles.meta}>
-                      {item.score ?? 0}/{item.totalPoints ?? 0} points
-                    </Text>
-                    <Text style={styles.meta}>⏱ {formatDuration(item.timeSpent)}</Text>
-                    <Text style={styles.meta}>{formatDate(item.completedAt)}</Text>
-                  </View>
-
-                  <Text
-                    style={[
-                      styles.verdict,
-                      { color: passed ? colors.success : colors.danger },
-                    ]}
-                  >
-                    {passed ? '✓ Passed' : '✗ Did not pass'}
-                    {item.status === 'graded' ? ' · Graded' : ''}
-                  </Text>
-                </>
-              ) : (
-                <>
-                  <Text style={styles.hiddenNote}>
-                    Your teacher has chosen not to show scores for this exam.
-                  </Text>
-                  <View style={styles.metaRow}>
-                    <Text style={styles.meta}>⏱ {formatDuration(item.timeSpent)}</Text>
-                    <Text style={styles.meta}>{formatDate(item.completedAt)}</Text>
-                  </View>
-                </>
-              )}
-
-              {canReview && (
-                <Button
-                  title="Review answers"
-                  variant="secondary"
-                  size="sm"
-                  style={{ marginTop: spacing.md }}
-                  onPress={() => navigation.navigate('ExamReview', { attemptId: item._id })}
+              <View style={styles.bar}>
+                <View
+                  style={[
+                    styles.barFill,
+                    {
+                      width: `${Math.min(100, Math.max(0, pct))}%`,
+                      backgroundColor: passed ? colors.success : colors.danger,
+                    },
+                  ]}
                 />
-              )}
+              </View>
+
+              <View style={styles.metaRow}>
+                <Text style={styles.meta}>
+                  {item.score}/{item.totalPoints} points
+                </Text>
+                <Text style={styles.meta}>⏱ {formatDuration(item.timeSpent)}</Text>
+                <Text style={styles.meta}>{formatDate(item.completedAt)}</Text>
+              </View>
+
+              <Text
+                style={[
+                  styles.verdict,
+                  { color: passed ? colors.success : colors.danger },
+                ]}
+              >
+                {passed ? '✓ Passed' : '✗ Did not pass'}
+                {item.status === 'graded' ? ' · Graded' : ''}
+              </Text>
             </Card>
           );
         }}
@@ -233,20 +146,13 @@ export default function ResultsScreen() {
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
-  titleRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'space-between',
-    gap: spacing.md,
-    paddingHorizontal: spacing.lg,
-    paddingTop: spacing.sm,
-    paddingBottom: spacing.md,
-  },
   title: {
-    flex: 1,
     fontSize: 26,
     fontWeight: '800',
     color: colors.text,
+    paddingHorizontal: spacing.lg,
+    paddingTop: spacing.sm,
+    paddingBottom: spacing.md,
   },
   list: { padding: spacing.lg, paddingTop: 0, paddingBottom: spacing.xxl },
   emptyWrap: { flexGrow: 1 },
@@ -271,5 +177,4 @@ const makeStyles = (colors: Colors) =>
   },
   meta: { fontSize: 13, color: colors.textMuted },
   verdict: { fontSize: 13, fontWeight: '700', marginTop: spacing.sm },
-  hiddenNote: { fontSize: 14, color: colors.textMuted, lineHeight: 21, marginTop: spacing.md },
 });

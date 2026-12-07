@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef } from 'react';
 import { Text } from 'react-native';
 import {
   NavigationContainer,
@@ -14,16 +14,14 @@ import { Loading } from '../components/ui';
 
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
-import MustChangePasswordScreen from '../screens/auth/MustChangePasswordScreen';
+import GuestJoinScreen from '../screens/auth/GuestJoinScreen';
 
 import StudentHomeScreen from '../screens/student/StudentHomeScreen';
-import PastExamPapersScreen from '../screens/student/PastQuestionsScreen';
 import ResultsScreen from '../screens/student/ResultsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 
 import TeacherDashboardScreen from '../screens/teacher/TeacherDashboardScreen';
 import TeacherExamsScreen from '../screens/teacher/TeacherExamsScreen';
-import TeacherPastQuestionsScreen from '../screens/teacher/TeacherPastQuestionsScreen';
 import QuestionBankScreen from '../screens/teacher/QuestionBankScreen';
 import ExamBuilderScreen from '../screens/teacher/ExamBuilderScreen';
 import ExamStatsScreen from '../screens/teacher/ExamStatsScreen';
@@ -31,16 +29,8 @@ import QuestionEditorScreen from '../screens/teacher/QuestionEditorScreen';
 
 import ExamTakingScreen from '../screens/exam/ExamTakingScreen';
 import ExamResultScreen from '../screens/exam/ExamResultScreen';
-import ExamReviewScreen from '../screens/exam/ExamReviewScreen';
 import BulkImportScreen from '../screens/teacher/BulkImportScreen';
 import AdminPanelScreen from '../screens/admin/AdminPanelScreen';
-
-import { paymentsApi } from '../api/endpoints';
-import { useDialog } from '../components/Dialog';
-import {
-  clearReturnedPaymentReference,
-  getReturnedPaymentReference,
-} from '../utils/registration-payments';
 
 import type {
   AuthStackParamList,
@@ -75,6 +65,7 @@ function AuthFlow() {
     <AuthStack.Navigator screenOptions={{ headerShown: false }}>
       <AuthStack.Screen name="Login" component={LoginScreen} />
       <AuthStack.Screen name="Register" component={RegisterScreen} />
+      <AuthStack.Screen name="GuestJoin" component={GuestJoinScreen} />
     </AuthStack.Navigator>
   );
 }
@@ -88,11 +79,6 @@ function StudentFlow() {
         name="Home"
         component={StudentHomeScreen}
         options={{ tabBarIcon: icon('🏠') }}
-      />
-      <StudentTabs.Screen
-        name="PastQuestions"
-        component={PastExamPapersScreen}
-        options={{ title: 'Past Qs', tabBarIcon: icon('📚'), tabBarLabel: 'Past Qs' }}
       />
       <StudentTabs.Screen
         name="Results"
@@ -137,70 +123,35 @@ function TeacherFlow() {
   );
 }
 
-/**
- * On web, Paystack redirects the browser back to the app after payment with
- * ?reference=… in the URL. Verify it once so the user sees confirmation.
- *
- * This is the SIGNED-IN safety net only — the entry/review/registration
- * screens each run their own, more specific recovery, because they know which
- * item was being bought and can unlock the UI. This handler exists for the
- * case where the redirect lands somewhere else entirely.
- *
- * Two details matter:
- *
- *   • It reads the reference through getReturnedPaymentReference(), which
- *     caches it for the page load. The screens mount at the same time and
- *     also need it; whichever component stripped the URL first used to leave
- *     the others with nothing.
- *
- *   • It runs once per reference. Re-notifying on every re-render (or after
- *     the screen already handled it) produced duplicate dialogs.
- */
-function PaymentRedirectHandler() {
-  const dialog = useDialog();
-  const { user } = useAuth();
-  const handledRef = useRef<string | null>(null);
+export default function RootNavigator() {
+  const { user, loading, isTeacher, pendingExamId, clearPendingExam } = useAuth();
+  const colors = useColors();
+  const navReady = useRef(false);
+
+  // A guest who joined with an access code lands straight in the exam.
+  // The auth screens unmount the moment `user` is set, so the jump has to
+  // happen here, once the signed-in stack is actually mounted.
+  const goToPendingExam = useCallback(() => {
+    if (!pendingExamId || !navReady.current || !navigationRef.isReady()) return;
+    const examId = pendingExamId;
+    clearPendingExam();
+    navigationRef.navigate('ExamTaking', { examId });
+  }, [pendingExamId, clearPendingExam]);
 
   useEffect(() => {
-    if (!user) return;
-
-    const reference = getReturnedPaymentReference();
-    if (!reference || handledRef.current === reference) return;
-    handledRef.current = reference;
-
-    clearReturnedPaymentReference();
-
-    (async () => {
-      try {
-        const { paid } = await paymentsApi.verify(reference);
-        if (paid) {
-          await dialog.notify(
-            'Payment successful 🎉',
-            'Your payment was confirmed. You can now continue with the exam.'
-          );
-        }
-        // Not-yet-confirmed is deliberately silent here: the screen that owns
-        // the purchase re-checks on focus and shows the accurate state. A
-        // global "not confirmed" toast fires spuriously while the more
-        // specific recovery is still in flight.
-      } catch {
-        /* Non-fatal */
-      }
-    })();
-  }, [dialog, user]);
-
-  return null;
-}
-
-export default function RootNavigator() {
-  const { user, loading, isTeacher } = useAuth();
-  const colors = useColors();
+    if (user && pendingExamId) goToPendingExam();
+  }, [user, pendingExamId, goToPendingExam]);
 
   if (loading) return <Loading text="Starting up…" />;
 
   return (
-    <NavigationContainer ref={navigationRef}>
-      <PaymentRedirectHandler />
+    <NavigationContainer
+      ref={navigationRef}
+      onReady={() => {
+        navReady.current = true;
+        goToPendingExam();
+      }}
+    >
       <RootStack.Navigator
         screenOptions={{
           headerStyle: { backgroundColor: colors.card },
@@ -211,12 +162,6 @@ export default function RootNavigator() {
       >
         {!user ? (
           <RootStack.Screen name="Auth" component={AuthFlow} options={{ headerShown: false }} />
-        ) : user.mustChangePassword ? (
-          <RootStack.Screen
-            name="MustChangePassword"
-            component={MustChangePasswordScreen}
-            options={{ headerShown: false, gestureEnabled: false }}
-          />
         ) : (
           <>
             {isTeacher ? (
@@ -243,11 +188,6 @@ export default function RootNavigator() {
               component={ExamResultScreen}
               options={{ headerShown: false, gestureEnabled: false }}
             />
-            <RootStack.Screen
-              name="ExamReview"
-              component={ExamReviewScreen}
-              options={{ title: 'Exam review' }}
-            />
             <RootStack.Screen name="ExamBuilder" component={ExamBuilderScreen} />
             <RootStack.Screen name="ExamStats" component={ExamStatsScreen} />
             <RootStack.Screen name="QuestionEditor" component={QuestionEditorScreen} />
@@ -260,11 +200,6 @@ export default function RootNavigator() {
               name="AdminPanel"
               component={AdminPanelScreen}
               options={{ title: 'Admin panel' }}
-            />
-            <RootStack.Screen
-              name="TeacherPastQuestions"
-              component={TeacherPastQuestionsScreen}
-              options={{ title: 'My Past Questions' }}
             />
           </>
         )}

@@ -3,11 +3,11 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 export type AuthStackParamList = {
   Login: undefined;
   Register: undefined;
+  GuestJoin: undefined;
 };
 
 export type StudentTabParamList = {
   Home: undefined;
-  PastQuestions: undefined;
   Results: undefined;
   Profile: undefined;
 };
@@ -23,7 +23,6 @@ export type RootStackParamList = {
   Auth: NavigatorScreenParams<AuthStackParamList>;
   StudentTabs: NavigatorScreenParams<StudentTabParamList>;
   TeacherTabs: NavigatorScreenParams<TeacherTabParamList>;
-  MustChangePassword: undefined;
   ExamTaking: { examId: string };
   ExamResult: {
     score?: number;
@@ -32,18 +31,11 @@ export type RootStackParamList = {
     passed?: boolean;
     timeSpent?: number;
     showResults: boolean;
-    allowReview?: boolean;
-    attemptId?: string;
     examTitle?: string;
-    isPastQuestion?: boolean;
   };
-  ExamReview: { attemptId: string };
-  ExamBuilder: { examId?: string; source?: 'teacher' | 'past' } | undefined;
+  ExamBuilder: { examId?: string } | undefined;
   ExamStats: { examId: string; title?: string };
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;
   AdminPanel: undefined;
-  PastQuestions: undefined;
-  // Teacher: manage their listed past-question papers
-  TeacherPastQuestions: undefined;
 };

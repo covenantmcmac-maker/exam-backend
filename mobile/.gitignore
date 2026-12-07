@@ -45,4 +45,3 @@ yarn-error.*
 
 # test scratch
 .smoke-stubs/
-.csv-stubs/
