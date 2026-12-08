@@ -7,14 +7,7 @@ const path = require('path');
 // Load environment variables
 dotenv.config();
 
-// Fail fast on missing config instead of crashing cryptically on the
-// first request (jwt.sign throws when JWT_SECRET is undefined).
-const missing = ['MONGODB_URI', 'JWT_SECRET'].filter((k) => !process.env[k]);
-if (missing.length > 0) {
-  console.error(`❌ Missing required environment variables: ${missing.join(', ')}`);
-  console.error('   Copy .env.example to .env and fill them in (see README.md).');
-  process.exit(1);
-}
+const backfillSubject = require('./scripts/backfill-subject');
 
 // Create express app
 const app = express();
@@ -24,43 +17,66 @@ const app = express();
 // Origin header and are unaffected, but every browser-based client needs an
 // entry — including the local dev servers below.
 //
-// Deploying the web app to a NEW domain? Set CORS_ORIGINS to a
-// comma-separated list of origins and redeploy, or login will fail on the
-// live site. `npm run check:deploy <url>` (in mobile/) verifies this.
-const DEFAULT_ORIGINS = [
-  'http://localhost:3000',   // Create React App dev server
-  'http://localhost:8081',   // Expo web dev server (npm run web)
-  'http://localhost:8080',   // local PWA preview (npm run serve:pwa)
-  'https://macmultimediaexams.netlify.app'
-];
-const origins = process.env.CORS_ORIGINS
-  ? process.env.CORS_ORIGINS.split(',').map((o) => o.trim()).filter(Boolean)
-  : DEFAULT_ORIGINS;
-
+// Deploying the web app to a NEW domain? Add it here and redeploy, or login
+// will fail on the live site. `npm run check:deploy <url>` verifies this.
 app.use(cors({
-  origin: origins,
+  origin: [
+    'http://localhost:3000',   // Create React App dev server
+    'http://localhost:8081',   // Expo web dev server (npm run web)
+    'http://localhost:8080',   // local PWA preview (npm run serve:pwa)
+    'https://macmultimediaexams.netlify.app',
+    'https://macmultimediaexam.netlify.app'
+  ],
   credentials: true
 }));
-app.use(express.json({ limit: '1mb' }));
+// `verify` keeps the raw body so Paystack webhook signatures can be checked
+// against exactly what the gateway sent.
+app.use(express.json({
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Connect to MongoDB
 mongoose.connect(process.env.MONGODB_URI)
-  .then(() => console.log('✅ MongoDB Connected Successfully'))
-  .catch(err => console.log('❌ MongoDB Connection Error:', err.message));
+  .then(async () => {
+    console.log('✅ MongoDB Connected Successfully');
+
+    // Repair legacy questions after the connection is ready. A migration
+    // failure must never prevent the API from starting.
+    try {
+      await backfillSubject({ log: console.log });
+    } catch (err) {
+      console.warn('⚠️ Subject backfill failed; continuing startup:', err);
+    }
+  })
+  .catch(err => console.log('❌ MongoDB Connection Error:', err));
 
 // Test route
 app.get('/', (req, res) => {
   res.json({ message: 'Exam Platform API is running!' });
 });
 
-// Liveness/readiness probe for Render/uptime monitors.
-app.get('/health', (req, res) => {
-  const db = mongoose.connection.readyState === 1 ? 'connected' : 'disconnected';
-  res.status(db === 'connected' ? 200 : 503).json({
-    status: db === 'connected' ? 'ok' : 'degraded',
-    db
-  });
+// Public app config (currency, defaults, payment mode — no secrets).
+app.get('/api/config', async (req, res) => {
+  try {
+    const paystack = require('./services/paystack');
+    const { getPlatformConfig, sanitizePlatformConfig } = require('./services/platform-config');
+    const platformConfig = sanitizePlatformConfig(await getPlatformConfig());
+    const studentRegistrationFee = platformConfig.studentRegistrationFee;
+
+    res.json({
+      ...paystack.publicConfig(),
+      studentRegistrationFee,
+      studentRegistrationFeeActive: studentRegistrationFee > 0,
+      applyRegistrationFeeToExistingStudents:
+        platformConfig.applyRegistrationFeeToExistingStudents,
+    });
+  } catch (error) {
+    console.error('Config error:', error);
+    res.status(500).json({ message: 'Error loading configuration' });
+  }
 });
 
 // Routes
@@ -69,11 +85,7 @@ app.use('/api/questions', require('./routes/questions'));
 app.use('/api/exams', require('./routes/exams'));
 app.use('/api/attempts', require('./routes/attempts'));
 app.use('/api/admin', require('./routes/admin'));
-
-// 404 for unknown API paths
-app.use('/api', (req, res) => {
-  res.status(404).json({ message: 'Not found' });
-});
+app.use('/api/payments', require('./routes/payments'));
 
 // Error handling
 app.use((err, req, res, next) => {
@@ -81,12 +93,8 @@ app.use((err, req, res, next) => {
   res.status(500).json({ message: 'Something went wrong!' });
 });
 
-// Start server (exported for tests; only listen when run directly)
+// Start server
 const PORT = process.env.PORT || 5000;
-if (require.main === module) {
-  app.listen(PORT, () => {
-    console.log(`🚀 Server running on http://localhost:${PORT}`);
-  });
-}
-
-module.exports = app;
+app.listen(PORT, () => {
+  console.log(`🚀 Server running on http://localhost:${PORT}`);
+});
