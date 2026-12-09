@@ -144,6 +144,18 @@ export const attemptsApi = {
       body: payload,
     }),
 
+  // Batch flush: sends ALL current answers in one request. Used on a timer and
+  // right before submit so we don't fire a separate DB write per question —
+  // that write storm is what overwhelms a free/shared Atlas tier at scale.
+  saveAnswers: (
+    attemptId: string,
+    answers: { questionId: string; selectedOption?: number; textAnswer?: string }[]
+  ) =>
+    request<{ message: string }>(`/api/attempts/${attemptId}/answers`, {
+      method: 'PATCH',
+      body: { answers },
+    }),
+
   submit: (attemptId: string) =>
     request<SubmitResult>(`/api/attempts/${attemptId}/submit`, { method: 'POST' }),
 
