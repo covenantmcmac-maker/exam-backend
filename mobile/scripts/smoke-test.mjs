@@ -514,6 +514,21 @@ try {
   const studentWithDefault = await authApi.login('student@example.com', '123456');
   check('reset student logs in with 123456 and mustChangePassword', studentWithDefault.user.mustChangePassword === true);
 
+  const subscription = await adminApi.changeSubscription('u_student', true);
+  check('admin can mark a user paid', subscription.user.isPaid === true);
+
+  const freeAccess = await adminApi.setAccess('u_student', 'free');
+  check(
+    'admin can waive a user fee and both flags stay in sync',
+    freeAccess.user.accessType === 'free' && freeAccess.user.isPaid === false
+  );
+
+  const paidAccess = await adminApi.setAccess('u_student', 'paid');
+  check(
+    'admin can restore paid access and both flags stay in sync',
+    paidAccess.user.accessType === 'paid' && paidAccess.user.isPaid === true
+  );
+
   console.log('\nSession handling');
   await clearSession();
   check('clearSession wipes token', (await getToken()) === null);

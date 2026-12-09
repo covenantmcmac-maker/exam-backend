@@ -129,6 +129,8 @@ export interface User {
    * registration fee. Free access does NOT cover exam entry or answer review.
    */
   accessType?: AccessType;
+  /** Subscription flag kept in sync with accessType by the admin endpoints. */
+  isPaid?: boolean;
   mustChangePassword?: boolean;
   createdAt?: string;
 }

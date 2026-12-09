@@ -36,6 +36,8 @@ const student = {
   name: 'Sam Student',
   email: 'student@example.com',
   role: 'student',
+  accessType: 'paid',
+  isPaid: true,
   mustChangePassword: false,
   createdAt: '2026-03-01T00:00:00.000Z',
 };
@@ -891,6 +893,18 @@ const server = http.createServer((req, res) => {
             reviewCount: paymentHistory().filter((p) => p.status === 'paid' && p.purpose === 'review').length,
             registrationCount: paymentHistory().filter((p) => p.status === 'paid' && p.purpose === 'registration').length,
           },
+        });
+
+      case 'PATCH /api/admin/users/u_student/subscription':
+        return send(res, 200, {
+          message: `User marked as ${body.isPaid ? 'paid' : 'free'}`,
+          user: { ...student, isPaid: body.isPaid, accessType: body.isPaid ? 'paid' : 'free' },
+        });
+
+      case 'PATCH /api/admin/users/u_student/access':
+        return send(res, 200, {
+          message: `User access set to ${body.accessType}`,
+          user: { ...student, accessType: body.accessType, isPaid: body.accessType === 'paid' },
         });
 
       case 'GET /__calls':

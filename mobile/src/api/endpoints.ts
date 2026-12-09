@@ -430,6 +430,12 @@ export const adminApi = {
       body: { accessType },
     }),
 
+  changeSubscription: (id: string, isPaid: boolean) =>
+    request<{ message: string; user: User }>(`/api/admin/users/${id}/subscription`, {
+      method: 'PATCH',
+      body: { isPaid },
+    }),
+
   resetUserPassword: (id: string) =>
     request<{ message: string; user: User }>(`/api/admin/users/${id}/reset-password`, {
       method: 'POST',
