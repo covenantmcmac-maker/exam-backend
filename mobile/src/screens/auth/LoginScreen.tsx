@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, ErrorNote, Field } from '../../components/ui';
+import RegistrationPaymentGate from '../../components/RegistrationPaymentGate';
+import { ApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
@@ -28,6 +30,11 @@ export default function LoginScreen({ navigation }: Props) {
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set when the server says the one-time registration fee is still unpaid.
+  const [registrationFee, setRegistrationFee] = useState<{
+    paymentToken: string;
+    amount: number;
+  } | null>(null);
 
   const onSubmit = async () => {
     if (!email.trim() || !password) {
@@ -40,9 +47,27 @@ export default function LoginScreen({ navigation }: Props) {
       await login(email, password);
       // Navigation happens automatically once the user is in context.
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Login failed.');
+      // 402 = credentials are fine, but the registration fee is unpaid. The
+      // student pays, then the same credentials sign them in.
+      if (e instanceof ApiError && e.status === 402 && e.data?.purpose === 'registration') {
+        setRegistrationFee({
+          paymentToken: String(e.data.paymentToken || ''),
+          amount: Number(e.data.amount) || 0,
+        });
+      } else {
+        setError(e instanceof Error ? e.message : 'Login failed.');
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  const signInAfterPayment = async () => {
+    try {
+      await login(email, password);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Payment confirmed, but sign-in failed.');
+      setRegistrationFee(null);
     }
   };
 
@@ -64,6 +89,17 @@ export default function LoginScreen({ navigation }: Props) {
 
           <ErrorNote message={error} />
 
+          {registrationFee ? (
+            <RegistrationPaymentGate
+              email={email}
+              password={password}
+              mode="login"
+              paymentToken={registrationFee.paymentToken}
+              amount={registrationFee.amount}
+              onPaid={signInAfterPayment}
+            />
+          ) : (
+          <>
           <Field
             label="Email address"
             value={email}
@@ -101,6 +137,8 @@ export default function LoginScreen({ navigation }: Props) {
             variant="secondary"
             onPress={() => navigation.navigate('GuestJoin')}
           />
+          </>
+          )}
 
           <Pressable
             style={styles.footerLink}

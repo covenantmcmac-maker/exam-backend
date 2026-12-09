@@ -17,6 +17,7 @@ import RegisterScreen from '../screens/auth/RegisterScreen';
 import GuestJoinScreen from '../screens/auth/GuestJoinScreen';
 
 import StudentHomeScreen from '../screens/student/StudentHomeScreen';
+import PastQuestionsScreen from '../screens/student/PastQuestionsScreen';
 import ResultsScreen from '../screens/student/ResultsScreen';
 import ProfileScreen from '../screens/ProfileScreen';
 
@@ -27,10 +28,19 @@ import ExamBuilderScreen from '../screens/teacher/ExamBuilderScreen';
 import ExamStatsScreen from '../screens/teacher/ExamStatsScreen';
 import QuestionEditorScreen from '../screens/teacher/QuestionEditorScreen';
 
+import TeacherPastQuestionsScreen from '../screens/teacher/TeacherPastQuestionsScreen';
+
 import ExamTakingScreen from '../screens/exam/ExamTakingScreen';
 import ExamResultScreen from '../screens/exam/ExamResultScreen';
 import BulkImportScreen from '../screens/teacher/BulkImportScreen';
 import AdminPanelScreen from '../screens/admin/AdminPanelScreen';
+
+import { paymentsApi } from '../api/endpoints';
+import { useDialog } from '../components/Dialog';
+import {
+  clearReturnedPaymentReference,
+  getReturnedPaymentReference,
+} from '../utils/registration-payments';
 
 import type {
   AuthStackParamList,
@@ -81,6 +91,11 @@ function StudentFlow() {
         options={{ tabBarIcon: icon('🏠') }}
       />
       <StudentTabs.Screen
+        name="PastQuestions"
+        component={PastQuestionsScreen}
+        options={{ tabBarIcon: icon('📚') }}
+      />
+      <StudentTabs.Screen
         name="Results"
         component={ResultsScreen}
         options={{ tabBarIcon: icon('📊') }}
@@ -123,6 +138,56 @@ function TeacherFlow() {
   );
 }
 
+/**
+ * On web, Paystack redirects the browser back to the app after payment with
+ * ?reference=… in the URL. Verify it once so the user sees confirmation.
+ *
+ * This is the SIGNED-IN safety net only — the entry/registration screens each
+ * run their own, more specific recovery, because they know which item was
+ * being bought and can unlock the UI. This handler exists for the case where
+ * the redirect lands somewhere else entirely.
+ *
+ * The reference is read through getReturnedPaymentReference(), which caches it
+ * for the page load, so whichever component stripped the URL first does not
+ * starve the others. It also runs once per reference to avoid duplicate
+ * dialogs on re-render.
+ */
+function PaymentRedirectHandler() {
+  const dialog = useDialog();
+  const { user } = useAuth();
+  const handledRef = useRef<string | null>(null);
+  const [handled, setHandled] = React.useState<string | null>(null);
+
+  useEffect(() => {
+    if (!user) return;
+
+    const reference = getReturnedPaymentReference();
+    if (!reference || handled === reference) return;
+    setHandled(reference);
+    handledRef.current = reference;
+
+    clearReturnedPaymentReference();
+
+    (async () => {
+      try {
+        const { paid } = await paymentsApi.verify(reference);
+        if (paid) {
+          await dialog.notify(
+            'Payment successful 🎉',
+            'Your payment was confirmed. You can now continue with the exam.'
+          );
+        }
+        // Not-yet-confirmed is deliberately silent here: the screen that owns
+        // the purchase re-checks on focus and shows the accurate state.
+      } catch {
+        /* Non-fatal */
+      }
+    })();
+  }, [dialog, user, handled]);
+
+  return null;
+}
+
 export default function RootNavigator() {
   const { user, loading, isTeacher, pendingExamId, clearPendingExam } = useAuth();
   const colors = useColors();
@@ -152,6 +217,7 @@ export default function RootNavigator() {
         goToPendingExam();
       }}
     >
+      <PaymentRedirectHandler />
       <RootStack.Navigator
         screenOptions={{
           headerStyle: { backgroundColor: colors.card },
@@ -200,6 +266,11 @@ export default function RootNavigator() {
               name="AdminPanel"
               component={AdminPanelScreen}
               options={{ title: 'Admin panel' }}
+            />
+            <RootStack.Screen
+              name="TeacherPastQuestions"
+              component={TeacherPastQuestionsScreen}
+              options={{ title: 'Past questions for sale' }}
             />
           </>
         )}

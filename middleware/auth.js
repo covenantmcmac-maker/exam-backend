@@ -24,6 +24,22 @@ const auth = async (req, res, next) => {
   }
 };
 
+// Attach the user when a valid token is present, but never block the
+// request — used by payment endpoints that also accept a payment token.
+const optionalAuth = async (req, res, next) => {
+  try {
+    const token = req.header('Authorization')?.replace('Bearer ', '');
+    if (!token) return next();
+
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.id).select('-password');
+    if (user) req.user = user;
+  } catch {
+    // Invalid/expired token: proceed anonymously; the route decides.
+  }
+  next();
+};
+
 // Check if user has required role
 const authorize = (...roles) => {
   return (req, res, next) => {
@@ -36,4 +52,4 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { auth, authorize };
+module.exports = { auth, optionalAuth, authorize };

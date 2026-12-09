@@ -26,7 +26,13 @@ app.use(cors({
   ],
   credentials: true
 }));
-app.use(express.json());
+// `verify` keeps the raw body so Paystack webhook signatures can be checked
+// against exactly what the gateway sent.
+app.use(express.json({
+  verify: (req, res, buf) => {
+    req.rawBody = buf;
+  }
+}));
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Connect to MongoDB
@@ -66,12 +72,34 @@ app.get('/', (req, res) => {
   res.json({ message: 'Exam Platform API is running!' });
 });
 
+// Public app config (currency, defaults, payment mode — no secrets).
+app.get('/api/config', async (req, res) => {
+  try {
+    const paystack = require('./services/paystack');
+    const { getPlatformConfig, sanitizePlatformConfig } = require('./services/platform-config');
+    const platformConfig = sanitizePlatformConfig(await getPlatformConfig());
+    const studentRegistrationFee = platformConfig.studentRegistrationFee;
+
+    res.json({
+      ...paystack.publicConfig(),
+      studentRegistrationFee,
+      studentRegistrationFeeActive: studentRegistrationFee > 0,
+      applyRegistrationFeeToExistingStudents:
+        platformConfig.applyRegistrationFeeToExistingStudents,
+    });
+  } catch (error) {
+    console.error('Config error:', error);
+    res.status(500).json({ message: 'Error loading configuration' });
+  }
+});
+
 // Routes
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/questions', require('./routes/questions'));
 app.use('/api/exams', require('./routes/exams'));
 app.use('/api/attempts', require('./routes/attempts'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/payments', require('./routes/payments'));
 
 // Error handling
 app.use((err, req, res, next) => {

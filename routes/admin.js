@@ -3,7 +3,9 @@ const User = require('../models/User');
 const Exam = require('../models/Exam');
 const ExamAttempt = require('../models/ExamAttempt');
 const Question = require('../models/Question');
+const Payment = require('../models/Payment');
 const { auth, authorize } = require('../middleware/auth');
+const { getPlatformConfig, sanitizePlatformConfig, updatePlatformConfig } = require('../services/platform-config');
 
 // ========================
 // GET DASHBOARD STATS
@@ -19,6 +21,21 @@ router.get('/stats', auth, authorize('admin'), async (req, res) => {
     const totalAttempts = await ExamAttempt.countDocuments();
     const completedAttempts = await ExamAttempt.countDocuments({ status: { $ne: 'in-progress' } });
 
+    // Revenue: every paid entry + review fee. Amounts are whole currency units.
+    const paidPayments = await Payment.find({ status: 'paid' });
+    const totalRevenue = paidPayments.reduce((sum, p) => sum + (p.amount || 0), 0);
+    const entryRevenue = paidPayments
+      .filter(p => p.purpose === 'entry')
+      .reduce((sum, p) => sum + (p.amount || 0), 0);
+    const reviewRevenue = paidPayments
+      .filter(p => p.purpose === 'review')
+      .reduce((sum, p) => sum + (p.amount || 0), 0);
+    const registrationRevenue = paidPayments
+      .filter(p => p.purpose === 'registration')
+      .reduce((sum, p) => sum + (p.amount || 0), 0);
+
+    const platformConfig = sanitizePlatformConfig(await getPlatformConfig());
+
     res.json({
       totalUsers,
       totalTeachers,
@@ -27,10 +44,62 @@ router.get('/stats', auth, authorize('admin'), async (req, res) => {
       totalExams,
       totalQuestions,
       totalAttempts,
-      completedAttempts
+      completedAttempts,
+      registration: platformConfig,
+      payments: {
+        total: paidPayments.length,
+        entryCount: paidPayments.filter(p => p.purpose === 'entry').length,
+        reviewCount: paidPayments.filter(p => p.purpose === 'review').length,
+        registrationCount: paidPayments.filter(p => p.purpose === 'registration').length,
+        totalRevenue,
+        entryRevenue,
+        reviewRevenue,
+        registrationRevenue,
+        currency: paidPayments[0]?.currency || 'NGN'
+      }
     });
   } catch (error) {
     res.status(500).json({ message: 'Error fetching stats' });
+  }
+});
+
+// ========================
+// GET / UPDATE PLATFORM REGISTRATION CONFIG
+// ========================
+router.get('/config', auth, authorize('admin'), async (req, res) => {
+  try {
+    res.json(sanitizePlatformConfig(await getPlatformConfig()));
+  } catch (error) {
+    console.error('Admin config error:', error);
+    res.status(500).json({ message: 'Error fetching configuration' });
+  }
+});
+
+router.patch('/config', auth, authorize('admin'), async (req, res) => {
+  try {
+    const updates = {};
+
+    if (req.body.studentRegistrationFee !== undefined) {
+      const fee = Number(req.body.studentRegistrationFee);
+      if (!Number.isFinite(fee) || fee < 0) {
+        return res.status(400).json({ message: 'Student registration fee must be 0 or greater' });
+      }
+      updates.studentRegistrationFee = fee;
+    }
+
+    if (req.body.applyRegistrationFeeToExistingStudents !== undefined) {
+      updates.applyRegistrationFeeToExistingStudents =
+        req.body.applyRegistrationFeeToExistingStudents;
+    }
+
+    const config = await updatePlatformConfig(updates);
+    res.json({
+      message: 'Configuration updated successfully',
+      config: sanitizePlatformConfig(config),
+    });
+  } catch (error) {
+    console.error('Admin config update error:', error);
+    res.status(500).json({ message: 'Error updating configuration' });
   }
 });
 
@@ -95,6 +164,33 @@ router.patch('/users/:id/role', auth, authorize('admin'), async (req, res) => {
 });
 
 // ========================
+// UPDATE USER ACCESS (free / paid)
+// ========================
+router.patch('/users/:id/access', auth, authorize('admin'), async (req, res) => {
+  try {
+    const { accessType } = req.body;
+
+    if (!['paid', 'free'].includes(accessType)) {
+      return res.status(400).json({ message: 'Invalid access type' });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { accessType },
+      { new: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({ message: `User access set to ${accessType}`, user });
+  } catch (error) {
+    res.status(500).json({ message: 'Error updating user' });
+  }
+});
+
+// ========================
 // DELETE USER
 // ========================
 router.delete('/users/:id', auth, authorize('admin'), async (req, res) => {
@@ -138,6 +234,47 @@ router.get('/exams', auth, authorize('admin'), async (req, res) => {
     res.json(exams);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching exams' });
+  }
+});
+
+// ========================
+// PAYMENTS LEDGER
+// ========================
+router.get('/payments', auth, authorize('admin'), async (req, res) => {
+  try {
+    const filter = {};
+    if (req.query.status && ['pending', 'paid', 'failed', 'expired'].includes(req.query.status)) {
+      filter.status = req.query.status;
+    }
+    if (req.query.purpose && ['entry', 'review', 'registration'].includes(req.query.purpose)) {
+      filter.purpose = req.query.purpose;
+    }
+
+    const payments = await Payment.find(filter)
+      .populate('student', 'name email')
+      .populate('exam', 'title subject year source')
+      .sort({ createdAt: -1 })
+      .limit(200);
+
+    const totals = await Payment.aggregate([
+      { $match: { status: 'paid' } },
+      {
+        $group: {
+          _id: null,
+          totalRevenue: { $sum: '$amount' },
+          entryCount: { $sum: { $cond: [{ $eq: ['$purpose', 'entry'] }, 1, 0] } },
+          reviewCount: { $sum: { $cond: [{ $eq: ['$purpose', 'review'] }, 1, 0] } },
+          registrationCount: { $sum: { $cond: [{ $eq: ['$purpose', 'registration'] }, 1, 0] } }
+        }
+      }
+    ]);
+
+    res.json({
+      payments,
+      totals: totals[0] || { totalRevenue: 0, entryCount: 0, reviewCount: 0, registrationCount: 0 }
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Error fetching payments' });
   }
 });
 

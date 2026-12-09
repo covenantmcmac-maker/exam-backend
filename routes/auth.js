@@ -2,6 +2,10 @@ const router = require('express').Router();
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 const { auth } = require('../middleware/auth');
+const {
+  buildRegistrationPaymentRequiredPayload,
+  getRegistrationRequirement,
+} = require('../services/registration-access');
 
 // REGISTER
 router.post('/register', async (req, res) => {
@@ -20,6 +24,17 @@ router.post('/register', async (req, res) => {
     const user = new User({ name, email, password, role: role || 'student' });
     await user.save();
 
+    const registrationRequirement = await getRegistrationRequirement(user);
+    if (registrationRequirement.required) {
+      return res.status(402).json(
+        await buildRegistrationPaymentRequiredPayload(
+          user,
+          registrationRequirement,
+          'Account created. Complete the one-time registration payment before you sign in.'
+        )
+      );
+    }
+
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
@@ -33,7 +48,8 @@ router.post('/register', async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role
+        role: user.role,
+        accessType: user.accessType || 'paid'
       }
     });
   } catch (error) {
@@ -61,6 +77,17 @@ router.post('/login', async (req, res) => {
       return res.status(401).json({ message: 'Invalid email or password' });
     }
 
+    const registrationRequirement = await getRegistrationRequirement(user);
+    if (registrationRequirement.required) {
+      return res.status(402).json(
+        await buildRegistrationPaymentRequiredPayload(
+          user,
+          registrationRequirement,
+          'Complete the one-time registration payment before you sign in.'
+        )
+      );
+    }
+
     const token = jwt.sign(
       { id: user._id },
       process.env.JWT_SECRET,
@@ -74,7 +101,8 @@ router.post('/login', async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role
+        role: user.role,
+        accessType: user.accessType || 'paid'
       }
     });
   } catch (error) {
@@ -167,7 +195,8 @@ router.post('/guest-register', async (req, res) => {
         id: user._id,
         name: user.name,
         email: user.email,
-        role: user.role
+        role: user.role,
+        accessType: user.accessType || 'paid'
       }
     });
   } catch (error) {

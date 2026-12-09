@@ -1,7 +1,10 @@
 const router = require('express').Router();
 const Exam = require('../models/Exam');
 const ExamAttempt = require('../models/ExamAttempt');
+const Payment = require('../models/Payment');
 const { auth, authorize } = require('../middleware/auth');
+const { requireEntryPayment, getPricing, hasPaidEntry } = require('../services/payment-access');
+const paystack = require('../services/paystack');
 const crypto = require('crypto');
 
 // Tiny in-memory cache for the populated exam used by GET /:id/take. 250
@@ -36,11 +39,41 @@ router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
       });
     }
 
+    // Exam source: 'past' papers belong to the platform (admin only).
+    // Teacher exams are always FREE to take — entryFee is forced to 0.
+    const source = req.body.source === 'past' ? 'past' : 'teacher';
+    if (source === 'past' && req.user.role !== 'admin') {
+      return res.status(403).json({
+        message: 'Only admins can create past-question papers'
+      });
+    }
+
+    const pricing = {
+      entryFee: source === 'past'
+        ? (req.body.pricing?.entryFee !== undefined
+            ? Math.max(0, Number(req.body.pricing.entryFee) || 0)
+            : paystack.defaultEntryFee())   // default ₦300
+        : 0,
+      reviewFee: req.body.pricing?.reviewFee !== undefined
+        ? Math.max(0, Number(req.body.pricing.reviewFee) || 0)
+        : paystack.defaultReviewFee(),      // default ₦500
+      currency: req.body.pricing?.currency || 'NGN'
+    };
+
     const exam = new Exam({
       ...req.body,
+      source,
+      year: req.body.year ? Number(req.body.year) : undefined,
+      pricing,
       creator: req.user._id,
       accessCode: crypto.randomBytes(4).toString('hex').toUpperCase()
     });
+
+    // New exams allow the answer review by default; teachers opt out with
+    // the toggle in the builder. (Old exams keep their stored value.)
+    if (req.body.settings?.allowReview === undefined) {
+      exam.settings.allowReview = true;
+    }
 
     exam.settings.totalMarks = totalMarks;
     await exam.save();
@@ -56,14 +89,252 @@ router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
   }
 });
 
-// GET TEACHER EXAMS
+// GET TEACHER EXAMS (active/draft only; past papers via their own endpoint)
 router.get('/my-exams', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
-    const exams = await Exam.find({ creator: req.user._id })
+    const exams = await Exam.find({
+      creator: req.user._id,
+      source: { $ne: 'past' }
+    })
       .sort({ createdAt: -1 });
     res.json(exams);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching exams' });
+  }
+});
+
+// GET TEACHER'S PAST QUESTION PAPERS (for the teacher dashboard/sales view)
+router.get('/my-past', auth, authorize('teacher', 'admin'), async (req, res) => {
+  try {
+    const exams = await Exam.find({
+      creator: req.user._id,
+      source: 'past'
+    }).sort({ createdAt: -1 });
+
+    // Enrich with sales counts
+    const enriched = await Promise.all(
+      exams.map(async (exam) => {
+        const sales = await Payment.countDocuments({
+          exam: exam._id,
+          status: 'paid',
+          purpose: 'entry'
+        });
+        const revenue = await Payment.aggregate([
+          { $match: { exam: exam._id, status: 'paid', purpose: 'entry' } },
+          { $group: { _id: null, total: { $sum: '$amount' } } }
+        ]);
+        return {
+          ...exam.toObject(),
+          salesCount: sales,
+          totalRevenue: revenue[0]?.total || 0
+        };
+      })
+    );
+    res.json(enriched);
+  } catch (error) {
+    console.error('My past papers error:', error);
+    res.status(500).json({ message: 'Error fetching your past questions' });
+  }
+});
+
+// PAST QUESTION PAPERS — the paid library
+// All published past papers (both admin platform papers and teacher-listed
+// papers). maxAttempts === 0 means UNLIMITED retakes. Students see the price,
+// whether they already bought entry, and whether they may start.
+router.get('/past', auth, async (req, res) => {
+  try {
+    const { subject, year, search } = req.query;
+
+    const filter = {
+      source: 'past',
+      'settings.isPublished': true
+    };
+    if (subject) filter.subject = subject;
+    if (year) filter.year = Number(year);
+    if (search) {
+      filter.$or = [
+        { title: { $regex: search, $options: 'i' } },
+        { subject: { $regex: search, $options: 'i' } }
+      ];
+    }
+
+    const exams = await Exam.find(filter)
+      .select('title description subject year creator source pricing settings questions')
+      .populate('creator', 'name')
+      .sort({ year: -1, subject: 1, createdAt: -1 });
+
+    const now = new Date();
+    const list = await Promise.all(exams.map(async (exam) => {
+      const pricing = getPricing(exam);
+      // Free-access students already "own" every paper.
+      const purchasedEntry = req.user.accessType === 'free'
+        ? true
+        : (pricing.entryFee > 0 ? await hasPaidEntry(req.user._id, exam._id) : true);
+
+      const completedCount = await ExamAttempt.countDocuments({
+        exam: exam._id,
+        student: req.user._id,
+        status: { $ne: 'in-progress' }
+      });
+
+      const inProgress = await ExamAttempt.findOne({
+        exam: exam._id,
+        student: req.user._id,
+        status: 'in-progress'
+      });
+
+      // 0 means unlimited; otherwise enforce maxAttempts.
+      const maxAttempts = exam.settings.maxAttempts || 0;
+      const unlimited = maxAttempts === 0;
+      const startable =
+        purchasedEntry &&
+        (unlimited || completedCount < maxAttempts) &&
+        (!exam.settings.startDate || new Date(exam.settings.startDate) <= now) &&
+        (!exam.settings.endDate || new Date(exam.settings.endDate) >= now);
+
+      return {
+        _id: exam._id,
+        title: exam.title,
+        description: exam.description,
+        subject: exam.subject,
+        year: exam.year,
+        source: exam.source,
+        creatorName: exam.creator && typeof exam.creator === 'object' ? exam.creator.name : undefined,
+        questionCount: exam.questions?.length || 0,
+        settings: {
+          duration: exam.settings.duration,
+          totalMarks: exam.settings.totalMarks,
+          passingMarks: exam.settings.passingMarks,
+          maxAttempts,
+          allowReview: Boolean(exam.settings.allowReview)
+        },
+        pricing,
+        purchasedEntry,
+        completedCount,
+        unlimited,
+        attemptsLeft: unlimited ? Infinity : Math.max(0, maxAttempts - completedCount),
+        inProgressAttempt: inProgress ? { _id: inProgress._id } : null,
+        startable,
+        endsAt: exam.settings.endDate || null
+      };
+    }));
+
+    res.json({ exams: list });
+  } catch (error) {
+    console.error('Past exams error:', error);
+    res.status(500).json({ message: 'Error fetching past question papers' });
+  }
+});
+
+// CONVERT A TEACHER'S OWN EXAM INTO A PAST-QUESTION PAPER FOR SALE
+// Teachers set an entry fee (price students pay to practice). The review fee
+// defaults to 0 (review included in purchase — the common "buy once, practice
+// forever" expectation), but teachers can set it too. After conversion:
+//   - source becomes 'past'
+//   - the exam is unpublished so it can't be joined by access code for free
+//   - a fresh access code is generated so the old code is invalid
+//   - maxAttempts is set to 0 meaning UNLIMITED practice attempts
+//   - pricing.entryFee is set (pricing.reviewFee defaults to 0)
+// Students buy via the same Paystack flow used for admin past papers.
+router.post('/:id/sell-as-past', auth, authorize('teacher', 'admin'), async (req, res) => {
+  try {
+    const exam = await Exam.findOne({
+      _id: req.params.id,
+      creator: req.user._id
+    });
+    if (!exam) {
+      return res.status(404).json({ message: 'Exam not found' });
+    }
+    if (exam.source === 'past') {
+      return res.status(400).json({ message: 'This exam is already listed as a past question.' });
+    }
+    if (!exam.questions || exam.questions.length === 0) {
+      return res.status(400).json({ message: 'Add at least one question before listing.' });
+    }
+
+    const entryFeeRaw = Number(req.body.entryFee);
+    if (!Number.isFinite(entryFeeRaw) || entryFeeRaw < 0) {
+      return res.status(400).json({ message: 'A valid entry fee (≥ 0) is required.' });
+    }
+    const reviewFeeRaw = req.body.reviewFee !== undefined
+      ? Math.max(0, Number(req.body.reviewFee) || 0)
+      : 0;
+
+    exam.source = 'past';
+    exam.year = req.body.year ? Number(req.body.year) : exam.year;
+    if (req.body.description !== undefined) exam.description = req.body.description;
+    exam.pricing = {
+      entryFee: entryFeeRaw,
+      reviewFee: reviewFeeRaw,
+      currency: exam.pricing?.currency || 'NGN'
+    };
+    exam.settings.isPublished = true; // past papers need to be published to appear in the store
+    // 0 = unlimited attempts (we treat 0 specially in the past-papers list and attempt start)
+    exam.settings.maxAttempts = 0;
+    // Rotate access code so it can't be shared for free entry.
+    exam.accessCode = crypto.randomBytes(4).toString('hex').toUpperCase() + '_PQ';
+
+    await exam.save();
+
+    res.json({ message: 'Exam listed as a past question for sale.', exam });
+  } catch (error) {
+    console.error('Sell-as-past error:', error);
+    res.status(500).json({ message: 'Error listing exam as past question.' });
+  }
+});
+
+// UN-LIST A PAST PAPER (convert back to teacher draft)
+// Available to the teacher who owns it, or to admins.
+router.post('/:id/unlist-past', auth, authorize('teacher', 'admin'), async (req, res) => {
+  try {
+    const exam = await Exam.findOne({
+      _id: req.params.id,
+      creator: req.user._id
+    });
+    if (!exam) {
+      return res.status(404).json({ message: 'Exam not found' });
+    }
+    if (exam.source !== 'past') {
+      return res.status(400).json({ message: 'This exam is not listed as a past question.' });
+    }
+    exam.source = 'teacher';
+    exam.pricing.entryFee = 0;
+    exam.settings.isPublished = false;
+    exam.settings.maxAttempts = 1;
+    exam.accessCode = crypto.randomBytes(4).toString('hex').toUpperCase();
+    await exam.save();
+    res.json({ message: 'Removed from Past Questions store.', exam });
+  } catch (error) {
+    console.error('Unlist past error:', error);
+    res.status(500).json({ message: 'Error removing exam from store.' });
+  }
+});
+
+// TEACHER: update past-paper pricing (without going through full exam update)
+router.patch('/:id/pricing', auth, authorize('teacher', 'admin'), async (req, res) => {
+  try {
+    const exam = await Exam.findOne({
+      _id: req.params.id,
+      creator: req.user._id
+    });
+    if (!exam) {
+      return res.status(404).json({ message: 'Exam not found' });
+    }
+    if (exam.source !== 'past') {
+      return res.status(400).json({ message: 'This is not a past-question paper.' });
+    }
+    const { entryFee, reviewFee } = req.body;
+    if (entryFee !== undefined) {
+      exam.pricing.entryFee = Math.max(0, Number(entryFee) || 0);
+    }
+    if (reviewFee !== undefined) {
+      exam.pricing.reviewFee = Math.max(0, Number(reviewFee) || 0);
+    }
+    await exam.save();
+    res.json({ message: 'Pricing updated.', exam });
+  } catch (error) {
+    console.error('Update pricing error:', error);
+    res.status(500).json({ message: 'Error updating pricing.' });
   }
 });
 
@@ -78,7 +349,8 @@ router.post('/join', auth, async (req, res) => {
 
     const exam = await Exam.findOne({
       accessCode: accessCode.toUpperCase(),
-      'settings.isPublished': true
+      'settings.isPublished': true,
+      source: { $ne: 'past' } // past papers are NOT joinable by access code
     }).populate('creator', 'name');
 
     if (!exam) {
@@ -130,7 +402,8 @@ router.post('/join-public', async (req, res) => {
 
     const exam = await Exam.findOne({
       accessCode: accessCode.toUpperCase(),
-      'settings.isPublished': true
+      'settings.isPublished': true,
+      source: { $ne: 'past' } // past papers are NOT joinable by access code
     }).populate('creator', 'name');
 
     if (!exam) {
@@ -239,6 +512,9 @@ router.get('/:id/take', auth, async (req, res) => {
       return res.status(404).json({ message: 'Exam not found' });
     }
 
+    // Paid papers: no entry payment → locked.
+    if (!(await requireEntryPayment(req, res, exam))) return;
+
     let questions = [...exam.questions];
     if (exam.settings.shuffleQuestions) {
       questions = questions.sort(() => Math.random() - 0.5);
@@ -295,6 +571,36 @@ router.put('/:id', auth, authorize('teacher', 'admin'), async (req, res) => {
 
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
+    }
+
+    // Teachers cannot change source via generic update (use /sell-as-past).
+    // Admins can set any source.
+    if (req.body.source === 'past' && req.user.role !== 'admin') {
+      return res.status(403).json({
+        message: 'Use "Sell as past question" to list your exam for sale.'
+      });
+    }
+    if (req.body.source && req.user.role === 'admin') {
+      exam.source = req.body.source;
+    }
+    if (req.body.year !== undefined) {
+      exam.year = req.body.year ? Number(req.body.year) : undefined;
+    }
+
+    // Pricing (NGN). Teachers set their own entry+review fees for papers
+    // they have converted to past; admin can always edit any pricing.
+    if (req.body.pricing) {
+      const pricing = req.body.pricing;
+      const canSetEntry =
+        req.user.role === 'admin' ||
+        (req.user.role === 'teacher' && exam.source === 'past');
+      if (canSetEntry && pricing.entryFee !== undefined) {
+        exam.pricing.entryFee = Math.max(0, Number(pricing.entryFee) || 0);
+      }
+      if (pricing.reviewFee !== undefined) {
+        exam.pricing.reviewFee = Math.max(0, Number(pricing.reviewFee) || 0);
+      }
+      if (pricing.currency) exam.pricing.currency = pricing.currency;
     }
 
     // Update fields

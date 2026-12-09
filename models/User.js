@@ -24,6 +24,13 @@ const userSchema = new mongoose.Schema({
     enum: ['student', 'teacher', 'admin'],
     default: 'student'
   },
+  // 'paid' = normal access, 'free' = admin granted free access to this user.
+  // Everyone defaults to 'paid'; the admin panel can flip selected users to 'free'.
+  accessType: {
+    type: String,
+    enum: ['paid', 'free'],
+    default: 'paid'
+  },
   createdAt: {
     type: Date,
     default: Date.now

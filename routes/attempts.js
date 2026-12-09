@@ -3,6 +3,7 @@ const ExamAttempt = require('../models/ExamAttempt');
 const Exam = require('../models/Exam');
 const Question = require('../models/Question');
 const { auth, authorize } = require('../middleware/auth');
+const { requireEntryPayment } = require('../services/payment-access');
 
 // START ATTEMPT
 router.post('/start', auth, async (req, res) => {
@@ -13,6 +14,9 @@ router.post('/start', auth, async (req, res) => {
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
     }
+
+    // Paid past-question papers: no payment → no start.
+    if (!(await requireEntryPayment(req, res, exam))) return;
 
     const existingAttempt = await ExamAttempt.findOne({
       exam: examId,

@@ -8,6 +8,7 @@ export type AuthStackParamList = {
 
 export type StudentTabParamList = {
   Home: undefined;
+  PastQuestions: undefined;
   Results: undefined;
   Profile: undefined;
 };
@@ -33,9 +34,12 @@ export type RootStackParamList = {
     showResults: boolean;
     examTitle?: string;
   };
-  ExamBuilder: { examId?: string } | undefined;
+  ExamBuilder: { examId?: string; source?: 'teacher' | 'past' } | undefined;
   ExamStats: { examId: string; title?: string };
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;
   AdminPanel: undefined;
+  PastQuestions: undefined;
+  // Teacher: manage their listed past-question papers
+  TeacherPastQuestions: undefined;
 };

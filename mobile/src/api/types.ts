@@ -1,11 +1,132 @@
 export type Role = 'student' | 'teacher' | 'admin';
 
+export type AccessType = 'paid' | 'free';
+
+export type ExamSource = 'teacher' | 'past';
+
+export interface ExamPricing {
+  entryFee: number;
+  reviewFee: number;
+  currency: string;
+}
+
+/** Public platform configuration from GET /api/config. */
+export interface AppConfig {
+  currency: string;
+  currencySymbol: string;
+  defaultEntryFee: number;
+  defaultReviewFee: number;
+  paymentsConfigured: boolean;
+  paymentsDevMode: boolean;
+  paystackPublicKey: string;
+  studentRegistrationFee: number;
+  studentRegistrationFeeActive: boolean;
+  applyRegistrationFeeToExistingStudents: boolean;
+}
+
+export interface AdminPlatformConfig {
+  studentRegistrationFee: number;
+  applyRegistrationFeeToExistingStudents: boolean;
+  studentRegistrationFeeActivatedAt?: string | null;
+}
+
+export type PaymentPurpose = 'entry' | 'review' | 'registration';
+export type PaymentStatus = 'pending' | 'paid' | 'failed' | 'expired';
+
+export interface Payment {
+  _id: string | null;
+  student: User | string;
+  exam: Exam | string | null;
+  attempt?: ExamAttempt | string | null;
+  purpose: PaymentPurpose;
+  amount: number;
+  currency: string;
+  provider: 'paystack' | 'sandbox';
+  reference: string | null;
+  status: PaymentStatus;
+  paidAt?: string;
+  createdAt?: string;
+}
+
+export interface InitiatePaymentResult {
+  message: string;
+  payment: Payment;
+  authorizationUrl: string | null;
+  /** True when the server recognised the item as already settled. */
+  paid?: boolean;
+  devMode: boolean;
+}
+
+export interface VerifyPaymentResult {
+  payment: Payment;
+  paid: boolean;
+}
+
+/** A checkout that was opened but has not settled yet. */
+export interface PendingPaymentInfo {
+  reference: string;
+  amount: number;
+  currency: string;
+  authorizationUrl: string | null;
+}
+
+/**
+ * Reference-free payment lookup: "has this student paid for THIS item?".
+ * Used to restore paid state after a refresh, when the Paystack reference is
+ * no longer in the URL.
+ */
+export interface PaymentStatusResult {
+  paid: boolean;
+  payment: Payment | null;
+  pending: PendingPaymentInfo | null;
+}
+
+/** One entry in the paid past-questions library. */
+export interface PastExam {
+  _id: string;
+  title: string;
+  description?: string;
+  subject?: string;
+  year?: number;
+  source: ExamSource;
+  creatorName?: string;
+  questionCount: number;
+  settings: {
+    duration: number;
+    totalMarks: number;
+    passingMarks: number;
+    maxAttempts: number;
+    allowReview: boolean;
+  };
+  pricing: ExamPricing;
+  purchasedEntry: boolean;
+  completedCount: number;
+  maxAttempts: number;
+  attemptsLeft: number;
+  unlimited?: boolean;
+  inProgressAttempt: { _id: string } | null;
+  startable: boolean;
+  endsAt?: string | null;
+}
+
+export interface AdminPaymentsResult {
+  payments: Payment[];
+  totals: {
+    totalRevenue: number;
+    entryCount: number;
+    reviewCount: number;
+    registrationCount: number;
+  };
+}
+
 export interface User {
   id?: string;
   _id?: string;
   name: string;
   email: string;
   role: Role;
+  /** 'paid' (default) or 'free' when an admin granted this user free access. */
+  accessType?: AccessType;
   createdAt?: string;
 }
 
@@ -64,6 +185,10 @@ export interface Exam {
   title: string;
   description?: string;
   subject?: string;
+  /** 'teacher' exams are free by access code; 'past' papers are sold. */
+  source?: ExamSource;
+  year?: number;
+  pricing?: ExamPricing;
   creator?: { _id?: string; name?: string } | string;
   questions: ExamQuestionRef[];
   settings: ExamSettings;
@@ -122,4 +247,18 @@ export interface AdminStats {
   totalQuestions: number;
   totalAttempts: number;
   completedAttempts: number;
+  /** Platform-wide registration fee settings. */
+  registration?: AdminPlatformConfig;
+  /** Revenue summary across every settled payment. */
+  payments?: {
+    total: number;
+    entryCount: number;
+    reviewCount: number;
+    registrationCount: number;
+    totalRevenue: number;
+    entryRevenue: number;
+    reviewRevenue: number;
+    registrationRevenue: number;
+    currency: string;
+  };
 }

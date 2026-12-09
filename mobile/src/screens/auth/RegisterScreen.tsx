@@ -10,6 +10,8 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, ErrorNote, Field } from '../../components/ui';
+import RegistrationPaymentGate from '../../components/RegistrationPaymentGate';
+import { ApiError } from '../../api/client';
 import { useAuth } from '../../context/AuthContext';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
@@ -28,7 +30,7 @@ const ROLES: { value: Role; label: string; hint: string }[] = [
 export default function RegisterScreen({ navigation }: Props) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
-  const { register } = useAuth();
+  const { register, login } = useAuth();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -36,6 +38,11 @@ export default function RegisterScreen({ navigation }: Props) {
   const [role, setRole] = useState<Role>('student');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  // Set when the server says a one-time registration fee is due.
+  const [registrationFee, setRegistrationFee] = useState<{
+    paymentToken: string;
+    amount: number;
+  } | null>(null);
 
   const onSubmit = async () => {
     if (!name.trim() || !email.trim() || !password) {
@@ -56,9 +63,27 @@ export default function RegisterScreen({ navigation }: Props) {
     try {
       await register(name, email, password, role);
     } catch (e) {
-      setError(e instanceof Error ? e.message : 'Registration failed.');
+      // 402 = account created, but the one-time registration fee is unpaid.
+      if (e instanceof ApiError && e.status === 402 && e.data?.purpose === 'registration') {
+        setRegistrationFee({
+          paymentToken: String(e.data.paymentToken || ''),
+          amount: Number(e.data.amount) || 0,
+        });
+      } else {
+        setError(e instanceof Error ? e.message : 'Registration failed.');
+      }
     } finally {
       setBusy(false);
+    }
+  };
+
+  // The fee is settled: sign the student in with the details they just typed.
+  const loginAfterPayment = async () => {
+    try {
+      await login(email, password);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : 'Payment confirmed, but sign-in failed.');
+      setRegistrationFee(null);
     }
   };
 
@@ -74,6 +99,17 @@ export default function RegisterScreen({ navigation }: Props) {
 
           <ErrorNote message={error} />
 
+          {registrationFee ? (
+            <RegistrationPaymentGate
+              email={email}
+              password={password}
+              mode="register"
+              paymentToken={registrationFee.paymentToken}
+              amount={registrationFee.amount}
+              onPaid={loginAfterPayment}
+            />
+          ) : (
+          <>
           <Field
             label="Full name"
             value={name}
@@ -132,6 +168,8 @@ export default function RegisterScreen({ navigation }: Props) {
           />
 
           <Button title="Create account" onPress={onSubmit} loading={busy} />
+          </>
+          )}
 
           <Pressable style={styles.footerLink} onPress={() => navigation.goBack()}>
             <Text style={styles.footerText}>
