@@ -307,7 +307,9 @@ export default function AdminPanelScreen() {
     try {
       await adminApi.setAccess(id, next);
       setUsers((prev) =>
-        prev.map((x) => ((x._id || x.id) === id ? { ...x, accessType: next } : x))
+        prev.map((x) =>
+          (x._id || x.id) === id ? { ...x, accessType: next, isPaid: next === 'paid' } : x
+        )
       );
     } catch (e) {
       void dialog.notify('Error', e instanceof Error ? e.message : 'Update failed.');
@@ -866,9 +868,34 @@ export default function AdminPanelScreen() {
                   </View>
                   {!isMe && (
                     <View style={styles.actions}>
-                      <Button title="Change role" variant="ghost" size="sm" style={{ flex: 1 }} onPress={() => changeRole(u)} />
-                      <Button title="Reset to 123456" variant="secondary" size="sm" style={{ flex: 1 }} onPress={() => resetUserPassword(u)} />
-                      <Button title="Delete" variant="danger" size="sm" style={{ flex: 1 }} onPress={() => deleteUser(u)} />
+                      <Button
+                        title="Change role"
+                        variant="ghost"
+                        size="sm"
+                        style={{ flex: 1, minWidth: 88 }}
+                        onPress={() => changeRole(u)}
+                      />
+                      <Button
+                        title={isFree ? 'Make paid' : 'Make free'}
+                        variant="secondary"
+                        size="sm"
+                        style={{ flex: 1, minWidth: 88 }}
+                        onPress={() => toggleAccess(u)}
+                      />
+                      <Button
+                        title="Reset to 123456"
+                        variant="secondary"
+                        size="sm"
+                        style={{ flex: 1, minWidth: 88 }}
+                        onPress={() => resetUserPassword(u)}
+                      />
+                      <Button
+                        title="Delete"
+                        variant="danger"
+                        size="sm"
+                        style={{ flex: 1, minWidth: 88 }}
+                        onPress={() => deleteUser(u)}
+                      />
                     </View>
                   )}
                 </Card>
@@ -1202,7 +1229,7 @@ const makeStyles = (colors: Colors) =>
   badges: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   subSmall: { fontSize: 11, color: colors.textLight, marginTop: 2 },
   score: { fontSize: 16, fontWeight: '800', color: colors.primary },
-  actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.md },
   cardTitle: { fontSize: 16, fontWeight: '800', color: colors.text, marginBottom: spacing.md },
   statLine: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', paddingVertical: 6, borderBottomWidth: 1, borderBottomColor: colors.border, gap: spacing.md },
   statLineLabel: { fontSize: 14, color: colors.text, fontWeight: '600', flex: 1 },

@@ -32,6 +32,12 @@ const userSchema = new mongoose.Schema({
     enum: ['paid', 'free'],
     default: 'paid'
   },
+  // Subscription flag kept in sync with accessType by the admin endpoints:
+  // isPaid=true mirrors accessType='paid', isPaid=false mirrors 'free'.
+  isPaid: {
+    type: Boolean,
+    default: true
+  },
   mustChangePassword: {
     type: Boolean,
     default: false
@@ -40,6 +46,17 @@ const userSchema = new mongoose.Schema({
     type: Date,
     default: Date.now
   }
+});
+
+// Keep the two representations of paid/free access in sync, so a document
+// saved through either field (or an older mobile client) stays consistent.
+userSchema.pre('validate', function(next) {
+  if (this.isModified('accessType')) {
+    this.isPaid = this.accessType === 'paid';
+  } else if (this.isModified('isPaid')) {
+    this.accessType = this.isPaid ? 'paid' : 'free';
+  }
+  next();
 });
 
 // Hash password before saving
