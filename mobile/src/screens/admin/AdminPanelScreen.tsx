@@ -98,6 +98,18 @@ export default function AdminPanelScreen() {
     }
   };
 
+  const changeSubscription = async (u: User) => {
+    const id = u._id || u.id;
+    if (!id) return;
+    const isPaid = !u.isPaid;
+    try {
+      await adminApi.changeSubscription(id, isPaid);
+      setUsers((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, isPaid } : x)));
+    } catch (e) {
+      void dialog.notify('Error', e instanceof Error ? e.message : 'Subscription update failed.');
+    }
+  };
+
   const deleteUser = async (u: User) => {
     const id = u._id || u.id;
     if (!id) return;
@@ -220,7 +232,14 @@ export default function AdminPanelScreen() {
                       </Text>
                       <Text style={styles.sub}>{u.email}</Text>
                     </View>
-                    <Badge text={u.role.toUpperCase()} color={tint.fg} bg={tint.bg} />
+                    <View style={styles.badges}>
+                      <Badge text={u.role.toUpperCase()} color={tint.fg} bg={tint.bg} />
+                      <Badge
+                        text={u.isPaid ? 'PAID' : 'FREE'}
+                        color={u.isPaid ? colors.success : colors.textMuted}
+                        bg={u.isPaid ? colors.successLight : colors.bg}
+                      />
+                    </View>
                   </View>
                   {!isMe && (
                     <View style={styles.actions}>
@@ -228,14 +247,21 @@ export default function AdminPanelScreen() {
                         title="Change role"
                         variant="ghost"
                         size="sm"
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, minWidth: 88 }}
                         onPress={() => changeRole(u)}
+                      />
+                      <Button
+                        title={u.isPaid ? 'Make free' : 'Make paid'}
+                        variant="secondary"
+                        size="sm"
+                        style={{ flex: 1, minWidth: 88 }}
+                        onPress={() => changeSubscription(u)}
                       />
                       <Button
                         title="Delete"
                         variant="danger"
                         size="sm"
-                        style={{ flex: 1 }}
+                        style={{ flex: 1, minWidth: 88 }}
                         onPress={() => deleteUser(u)}
                       />
                     </View>
@@ -325,8 +351,9 @@ const makeStyles = (colors: Colors) =>
   scroll: { padding: spacing.lg, paddingBottom: spacing.xxl },
   statRow: { flexDirection: 'row', gap: spacing.md, flexWrap: 'wrap' },
   rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
+  badges: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'flex-end', gap: spacing.xs },
   name: { fontSize: 15, fontWeight: '700', color: colors.text },
   sub: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
   score: { fontSize: 16, fontWeight: '800', color: colors.primary },
-  actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', gap: spacing.md, marginTop: spacing.md },
 });

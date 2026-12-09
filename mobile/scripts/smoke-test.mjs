@@ -250,6 +250,9 @@ try {
   const adminUsers = await adminApi.users();
   check('admin users returns list', adminUsers.users.length === 2);
 
+  const subscription = await adminApi.changeSubscription('u_student', true);
+  check('admin can mark a user paid', subscription.user.isPaid === true);
+
   console.log('\nSession handling');
   await clearSession();
   check('clearSession wipes token', (await getToken()) === null);

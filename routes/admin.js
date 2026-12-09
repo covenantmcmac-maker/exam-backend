@@ -95,6 +95,37 @@ router.patch('/users/:id/role', auth, authorize('admin'), async (req, res) => {
 });
 
 // ========================
+// UPDATE USER SUBSCRIPTION
+// ========================
+router.patch('/users/:id/subscription', auth, authorize('admin'), async (req, res) => {
+  try {
+    const { isPaid } = req.body;
+
+    if (typeof isPaid !== 'boolean') {
+      return res.status(400).json({ message: 'isPaid must be a boolean' });
+    }
+
+    if (req.params.id === req.user._id.toString()) {
+      return res.status(400).json({ message: 'Cannot change your own subscription' });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { isPaid },
+      { new: true, runValidators: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({ message: `User marked as ${isPaid ? 'paid' : 'free'}`, user });
+  } catch (error) {
+    res.status(500).json({ message: 'Error updating user subscription' });
+  }
+});
+
+// ========================
 // DELETE USER
 // ========================
 router.delete('/users/:id', auth, authorize('admin'), async (req, res) => {
