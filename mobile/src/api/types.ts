@@ -116,12 +116,19 @@ export interface AdminPaymentsResult {
   };
 }
 
+export type AccessType = 'paid' | 'free';
+
 export interface User {
   id?: string;
   _id?: string;
   name: string;
   email: string;
   role: Role;
+  /**
+   * 'paid' (default) or 'free' when an admin waived this student's one-time
+   * registration fee. Free access does NOT cover exam entry or answer review.
+   */
+  accessType?: AccessType;
   mustChangePassword?: boolean;
   createdAt?: string;
 }

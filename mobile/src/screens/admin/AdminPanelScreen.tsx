@@ -22,6 +22,7 @@ import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
 import type {
+  AccessType,
   AdminPlatformConfig,
   AdminStats,
   Exam,
@@ -221,6 +222,38 @@ export default function AdminPanelScreen() {
     setRefreshing(false);
   };
 
+  const updatePlatformConfig = async (updates: Partial<AdminPlatformConfig>) => {
+    setConfigBusy(true);
+    try {
+      const res = await adminApi.updateConfig(updates);
+      setPlatformConfig(res.config);
+      await dialog.notify('Saved', 'Registration settings updated.');
+    } catch (err) {
+      await dialog.notify('Error', err instanceof Error ? err.message : 'Could not save settings.');
+    } finally {
+      setConfigBusy(false);
+    }
+  };
+
+  const toggleRegistrationFee = async () => {
+    const current = platformConfig?.studentRegistrationFee ?? 0;
+    const choice = await dialog.choose<number>(
+      'Registration fee',
+      current > 0
+        ? `Currently ₦${current.toLocaleString()} per new student. Choose a new amount, or turn it off.`
+        : 'Registration is currently free. Choose an amount to charge new students once.',
+      [
+        { label: 'Free — no fee', value: 0 },
+        { label: '₦500 once', value: 500 },
+        { label: '₦1,000 once', value: 1000 },
+        { label: '₦2,000 once', value: 2000 },
+        { label: '₦5,000 once', value: 5000 },
+      ]
+    );
+    if (choice === null) return;
+    await updatePlatformConfig({ studentRegistrationFee: choice });
+  };
+
   const myId = me?.id || me?._id;
 
   const changeRole = async (u: User) => {
@@ -253,6 +286,29 @@ export default function AdminPanelScreen() {
           [newKey]: (previous[newKey] || 0) + 1,
         };
       });
+    } catch (e) {
+      void dialog.notify('Error', e instanceof Error ? e.message : 'Update failed.');
+    }
+  };
+
+  const toggleAccess = async (u: User) => {
+    const id = u._id || u.id;
+    if (!id) return;
+    const isFree = u.accessType === 'free';
+    const next: AccessType = isFree ? 'paid' : 'free';
+    const ok = await dialog.confirm(
+      isFree ? 'Make access paid?' : 'Make access free?',
+      isFree
+        ? `${u.name} will go back to paid access.`
+        : `${u.name} will get free access to the site.`,
+      { confirmLabel: isFree ? 'Make paid' : 'Make free' }
+    );
+    if (!ok) return;
+    try {
+      await adminApi.setAccess(id, next);
+      setUsers((prev) =>
+        prev.map((x) => ((x._id || x.id) === id ? { ...x, accessType: next } : x))
+      );
     } catch (e) {
       void dialog.notify('Error', e instanceof Error ? e.message : 'Update failed.');
     }
@@ -788,6 +844,7 @@ export default function AdminPanelScreen() {
               const id = u._id || u.id;
               const tint = roleTint[u.role] || roleTint.student;
               const isMe = id === myId;
+              const isFree = u.accessType === 'free';
               return (
                 <Card key={id}>
                   <View style={styles.rowTop}>
@@ -798,7 +855,14 @@ export default function AdminPanelScreen() {
                         <Text style={styles.resetNote}>Must change password on next sign-in</Text>
                       )}
                     </View>
-                    <Badge text={u.role.toUpperCase()} color={tint.fg} bg={tint.bg} />
+                    <View style={styles.badges}>
+                      <Badge text={u.role.toUpperCase()} color={tint.fg} bg={tint.bg} />
+                      <Badge
+                        text={isFree ? 'FREE' : 'PAID'}
+                        color={isFree ? colors.success : colors.warning}
+                        bg={isFree ? colors.successLight : colors.warningLight}
+                      />
+                    </View>
                   </View>
                   {!isMe && (
                     <View style={styles.actions}>
@@ -1086,6 +1150,40 @@ export default function AdminPanelScreen() {
   );
 }
 
+function PaymentRow({ payment }: { payment: Payment }) {
+  const colors = useColors();
+  const styles = useMemo(() => makeStyles(colors), [colors]);
+  const student = typeof payment.student === 'object' ? payment.student : null;
+  const exam = typeof payment.exam === 'object' ? payment.exam : null;
+
+  const statusColor =
+    payment.status === 'paid'
+      ? { color: colors.success, bg: colors.successLight }
+      : payment.status === 'pending'
+        ? { color: colors.warning, bg: colors.warningLight }
+        : { color: colors.danger, bg: colors.dangerLight };
+
+  return (
+    <Card>
+      <View style={styles.rowTop}>
+        <View style={{ flex: 1 }}>
+          <Text style={styles.name}>{student?.name || 'Student'}</Text>
+          <Text style={styles.sub}>
+            {payment.purpose === 'registration'
+              ? 'Registration fee'
+              : exam?.title || 'Exam'}{' '}
+            · ₦{(payment.amount || 0).toLocaleString()}
+          </Text>
+          {payment.createdAt ? (
+            <Text style={styles.sub}>{new Date(payment.createdAt).toLocaleString()}</Text>
+          ) : null}
+        </View>
+        <Badge text={payment.status.toUpperCase()} color={statusColor.color} bg={statusColor.bg} />
+      </View>
+    </Card>
+  );
+}
+
 const makeStyles = (colors: Colors) =>
   StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.bg },
@@ -1100,6 +1198,8 @@ const makeStyles = (colors: Colors) =>
   rowTop: { flexDirection: 'row', alignItems: 'flex-start', gap: spacing.md },
   name: { fontSize: 15, fontWeight: '700', color: colors.text },
   sub: { fontSize: 13, color: colors.textMuted, marginTop: 2 },
+  // FREE/PAID badge sits beside the role badge, alongside the row actions.
+  badges: { flexDirection: 'row', alignItems: 'center', gap: spacing.sm, flexWrap: 'wrap' },
   subSmall: { fontSize: 11, color: colors.textLight, marginTop: 2 },
   score: { fontSize: 16, fontWeight: '800', color: colors.primary },
   actions: { flexDirection: 'row', gap: spacing.md, marginTop: spacing.md },

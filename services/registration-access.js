@@ -41,6 +41,12 @@ async function getRegistrationRequirement(user) {
     return { required: false, amount, currency, config };
   }
 
+  // Admin-granted free access covers the one-time registration fee ONLY.
+  // Past-paper entry and answer-review fees are still charged.
+  if (user.accessType === 'free') {
+    return { required: false, amount, currency, config };
+  }
+
   if (await hasPaidRegistration(user._id)) {
     return { required: false, amount, currency, config };
   }

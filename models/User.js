@@ -24,6 +24,14 @@ const userSchema = new mongoose.Schema({
     enum: ['student', 'teacher', 'admin'],
     default: 'student'
   },
+  // 'paid' = normal access, 'free' = admin granted free access to this user.
+  // Free access waives the ONE-TIME REGISTRATION FEE only; exam entry and
+  // answer-review fees are still charged.
+  accessType: {
+    type: String,
+    enum: ['paid', 'free'],
+    default: 'paid'
+  },
   mustChangePassword: {
     type: Boolean,
     default: false

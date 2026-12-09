@@ -22,6 +22,8 @@ function serializeUser(user) {
     name: user.name,
     email: user.email,
     role: user.role,
+    // 'free' when an admin waived this student's registration fee.
+    accessType: user.accessType || 'paid',
     mustChangePassword: Boolean(user.mustChangePassword),
     createdAt: user.createdAt,
   };

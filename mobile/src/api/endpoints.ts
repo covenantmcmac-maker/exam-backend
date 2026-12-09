@@ -1,6 +1,7 @@
 import { request, uploadFile } from './client';
 import type { UploadableFile } from './client';
 import type {
+  AccessType,
   AdminPaymentsResult,
   AdminPlatformConfig,
   AdminStats,
@@ -420,6 +421,13 @@ export const adminApi = {
     request<{ message: string; user: User }>(`/api/admin/users/${id}/role`, {
       method: 'PATCH',
       body: { role },
+    }),
+
+  /** Waive (free) or restore (paid) a student's registration fee. */
+  setAccess: (id: string, accessType: AccessType) =>
+    request<{ message: string; user: User }>(`/api/admin/users/${id}/access`, {
+      method: 'PATCH',
+      body: { accessType },
     }),
 
   resetUserPassword: (id: string) =>

@@ -408,12 +408,31 @@ function makeModel(name, schemaDef) {
   };
 
   Model.findById = (id, opts) => Model.findOne({ _id: id }, opts);
+  // Real mongoose returns a Query here, so routes can still chain .select()
+  // after the update. Return a thenable that supports that.
+  function updatableQuery(resolveDoc) {
+    let selectSpec = null;
+    const chain = {
+      select: (spec) => { selectSpec = spec; return chain; },
+      then: (resolve, reject) =>
+        Promise.resolve()
+          .then(() => {
+            const doc = resolveDoc();
+            if (!doc) return null;
+            return selectSpec ? applySelect(doc, selectSpec) : doc;
+          })
+          .then(resolve, reject),
+    };
+    return chain;
+  }
+
   Model.findByIdAndUpdate = (id, update, opts = {}) => {
     const doc = coll(name).find((d) => looseEq(d._id, id));
-    if (!doc) return Promise.resolve(null);
-    applyUpdate(doc, update);
-    if (opts.new !== false) return Promise.resolve(opts.select ? applySelect(doc, opts.select) : doc);
-    return Promise.resolve(doc);
+    return updatableQuery(() => {
+      if (!doc) return null;
+      applyUpdate(doc, update);
+      return doc;
+    });
   };
   Model.findOneAndUpdate = (filter, update, opts = {}) => {
     const doc = coll(name).find((d) => matches(d, filter)) ?? null;
@@ -565,7 +584,8 @@ const stub = {
   disconnect: () => Promise.resolve(),
   Types: { ObjectId: function ObjectId() {} },
   mongo: {},
-  connection: { readyState: 1 },
+  // server.js attaches an 'error' listener on the real connection object.
+  connection: { readyState: 1, on: () => {}, once: () => {} },
 };
 
 module.exports = { stub, models, collections };

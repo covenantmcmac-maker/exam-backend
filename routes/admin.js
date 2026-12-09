@@ -262,6 +262,36 @@ router.patch('/users/:id/role', auth, authorize('admin'), async (req, res) => {
 });
 
 // ========================
+// UPDATE USER ACCESS (free / paid)
+// ========================
+// Free access waives the one-time registration fee for that student only.
+// It does NOT unlock paid past papers or answer reviews.
+router.patch('/users/:id/access', auth, authorize('admin'), async (req, res) => {
+  try {
+    const { accessType } = req.body;
+
+    if (!['paid', 'free'].includes(accessType)) {
+      return res.status(400).json({ message: 'Invalid access type' });
+    }
+
+    const user = await User.findByIdAndUpdate(
+      req.params.id,
+      { accessType },
+      { new: true }
+    ).select('-password');
+
+    if (!user) {
+      return res.status(404).json({ message: 'User not found' });
+    }
+
+    res.json({ message: `User access set to ${accessType}`, user });
+  } catch (error) {
+    res.status(500).json({ message: 'Error updating user' });
+  }
+});
+
+
+// ========================
 // RESET ONE USER PASSWORD
 // ========================
 router.post('/users/:id/reset-password', auth, authorize('admin'), async (req, res) => {
