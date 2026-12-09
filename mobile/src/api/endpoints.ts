@@ -9,6 +9,7 @@ import type {
   Exam,
   ExamAttempt,
   ExamPricing,
+  ExamReview,
   ExamStats,
   InitiatePaymentResult,
   PastExam,
@@ -197,6 +198,10 @@ export const attemptsApi = {
     request<SubmitResult>(`/api/attempts/${attemptId}/submit`, { method: 'POST' }),
 
   myAttempts: () => request<ExamAttempt[]>('/api/attempts/my-attempts'),
+
+  /** Answer review for a completed attempt (may require the review fee). */
+  review: (attemptId: string) =>
+    request<ExamReview>(`/api/attempts/${attemptId}/review`),
 
   grade: (attemptId: string, grades: { questionId: string; pointsEarned: number }[]) =>
     request<{ message: string; attempt: ExamAttempt }>(`/api/attempts/${attemptId}/grade`, {

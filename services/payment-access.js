@@ -168,9 +168,8 @@ async function pendingPaymentHint({ studentId, purpose, examId, attemptId }) {
  * not been paid. Resolves `true` when access is granted.
  */
 async function requireEntryPayment(req, res, exam) {
-  // Admin-granted free access bypasses every paywall.
-  if (req.user?.accessType === 'free') return true;
-
+  // NOTE: accessType === 'free' deliberately does NOT bypass this. Free access
+  // covers the one-time registration fee only; past papers are still sold.
   const pricing = getPricing(exam);
   if (pricing.entryFee <= 0) return true;
 
@@ -199,8 +198,8 @@ async function requireEntryPayment(req, res, exam) {
  * always get in for free; students must have paid the review fee.
  */
 async function requireReviewAccess(req, res, exam, attempt) {
-  // Admin-granted free access bypasses every paywall.
-  if (req.user?.accessType === 'free') return true;
+  // NOTE: accessType === 'free' deliberately does NOT bypass this; free access
+  // covers the registration fee only.
 
   // Exam owners (teacher/admin) manage the paper — no fee for them.
   const ownsExam =

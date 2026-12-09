@@ -166,10 +166,10 @@ router.get('/past', auth, async (req, res) => {
     const now = new Date();
     const list = await Promise.all(exams.map(async (exam) => {
       const pricing = getPricing(exam);
-      // Free-access students already "own" every paper.
-      const purchasedEntry = req.user.accessType === 'free'
-        ? true
-        : (pricing.entryFee > 0 ? await hasPaidEntry(req.user._id, exam._id) : true);
+      // Free access covers registration only, so it never counts as purchase.
+      const purchasedEntry = pricing.entryFee > 0
+        ? await hasPaidEntry(req.user._id, exam._id)
+        : true;
 
       const completedCount = await ExamAttempt.countDocuments({
         exam: exam._id,

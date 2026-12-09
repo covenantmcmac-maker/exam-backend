@@ -163,6 +163,9 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
           passed: res.passed,
           timeSpent: res.timeSpent,
           examTitle: exam?.title,
+          // Enables the "Review answers" button when the teacher allowed it.
+          allowReview: res.allowReview,
+          attemptId: res.attemptId,
         });
       } catch (e) {
         submittedRef.current = false;

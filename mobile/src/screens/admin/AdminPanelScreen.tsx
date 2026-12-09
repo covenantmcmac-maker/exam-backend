@@ -462,9 +462,9 @@ export default function AdminPanelScreen() {
             <Card>
               <Text style={styles.name}>Individual free access</Text>
               <Text style={styles.sub}>
-                Free access is granted per student from the Users tab (“Make free”). Those
-                students skip the registration, entry and review fees without changing the
-                fees above.
+                Free access is granted per student from the Users tab (“Make free”). It
+                waives the one-time registration fee for that student only — exam entry and
+                answer review are still charged normally.
               </Text>
             </Card>
           </>

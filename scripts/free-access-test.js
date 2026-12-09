@@ -206,21 +206,22 @@ async function main() {
       check('a paid student is blocked by the entry fee', false, 'no token for paid student');
     }
 
-    // The free student starts the same paper straight away.
+    // Free access covers REGISTRATION ONLY: a free student must still pay the
+    // entry fee for a paid past paper, exactly like everyone else.
     const freeStart = await req('POST', '/api/attempts/start', {
       token: freeLogin.body?.token,
       body: { examId },
     });
     check(
-      'a free student starts the paid paper with no payment',
-      freeStart.status === 201 && Boolean(freeStart.body?.attempt),
-      JSON.stringify(freeStart.body).slice(0, 300)
+      'a free student STILL pays the entry fee (free = registration only)',
+      freeStart.status === 402,
+      `status ${freeStart.status}`
     );
 
     const freeTake = await req('GET', `/api/exams/${examId}/take`, { token: freeLogin.body?.token });
     check(
-      'a free student can open the paid paper to take it',
-      freeTake.status === 200,
+      'a free student cannot open a paid paper without paying entry',
+      freeTake.status === 402,
       `status ${freeTake.status}`
     );
 
@@ -230,14 +231,35 @@ async function main() {
     check('a paid student cannot open it without paying', paidTake.status === 402,
       `status ${paidTake.status}`);
 
-    // ── Revoking free access restores the paywall.
+    // The past-papers library must not show a free student as having bought it.
+    const library = await req('GET', '/api/exams/past', { token: freeLogin.body?.token });
+    const paper = (library.body?.exams || []).find((e) => e._id === examId);
+    check(
+      'the library does not mark a paper purchased just because the student is free',
+      library.status === 200 && paper?.purchasedEntry === false && paper?.startable === false,
+      JSON.stringify(paper).slice(0, 300)
+    );
+
+    // ── Registration stays covered after all that: still no fee on login.
+    const freeRelogin = await req('POST', '/api/auth/login', {
+      body: { email: 'free@free.test', password: 'secret123' },
+    });
+    check(
+      'free access still waives the registration fee on later logins',
+      freeRelogin.status === 200 && freeRelogin.body?.token,
+      JSON.stringify(freeRelogin.body).slice(0, 200)
+    );
+
+    // ── Revoking free access restores the registration paywall.
     await req('PATCH', `/api/admin/users/${freeUser?._id}/access`, {
       token: adminTok,
       body: { accessType: 'paid' },
     });
-    const revoked = await req('GET', `/api/exams/${examId}/take`, { token: freeLogin.body?.token });
-    check('moving the student back to paid re-locks the paper', revoked.status === 402,
-      `status ${revoked.status}`);
+    const revoked = await req('POST', '/api/auth/login', {
+      body: { email: 'free@free.test', password: 'secret123' },
+    });
+    check('moving the student back to paid re-imposes the registration fee',
+      revoked.status === 402, `status ${revoked.status}`);
   } catch (err) {
     console.error('\nUnexpected failure:', err);
     console.error(serverLog.slice(-1500));

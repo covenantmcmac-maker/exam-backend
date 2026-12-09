@@ -221,11 +221,45 @@ export interface ExamAttempt {
 export interface SubmitResult {
   message: string;
   showResults: boolean;
+  /** True when the teacher enabled answer review for this paper. */
+  allowReview?: boolean;
+  /** Needed to open the review screen. */
+  attemptId?: string;
   score?: number;
   totalPoints?: number;
   percentage?: string;
   timeSpent?: number;
   passed?: boolean;
+}
+
+export interface ReviewQuestion {
+  order: number;
+  questionId: string;
+  questionText: string;
+  questionType: QuestionType;
+  points: number;
+  options: QuestionOption[];
+  selectedOption?: number;
+  textAnswer?: string;
+  isCorrect?: boolean;
+  pointsEarned?: number;
+  correctOptionIndex?: number;
+  correctAnswer?: string;
+  explanation?: string;
+}
+
+export interface ExamReview {
+  attemptId: string;
+  exam: Pick<Exam, '_id' | 'title' | 'subject'> & {
+    settings: Pick<ExamSettings, 'showResults' | 'allowReview' | 'passingMarks' | 'totalMarks'>;
+  };
+  score?: number;
+  totalPoints?: number;
+  percentage?: number;
+  passed?: boolean;
+  timeSpent?: number;
+  completedAt?: string;
+  questions: ReviewQuestion[];
 }
 
 export interface ExamStats {

@@ -3,7 +3,28 @@ const ExamAttempt = require('../models/ExamAttempt');
 const Exam = require('../models/Exam');
 const Question = require('../models/Question');
 const { auth, authorize } = require('../middleware/auth');
-const { requireEntryPayment } = require('../services/payment-access');
+const { requireEntryPayment, requireReviewAccess } = require('../services/payment-access');
+
+function getQuestionId(value) {
+  if (!value) return '';
+  if (value._id) return value._id.toString();
+  return value.toString();
+}
+
+function buildCorrectAnswer(question) {
+  if (question.questionType === 'multiple-choice' || question.questionType === 'true-false') {
+    const correctIndex = (question.options || []).findIndex(o => o.isCorrect);
+    return {
+      correctOptionIndex: correctIndex >= 0 ? correctIndex : undefined,
+      correctAnswer: correctIndex >= 0 ? question.options[correctIndex]?.text : question.correctAnswer
+    };
+  }
+
+  return {
+    correctOptionIndex: undefined,
+    correctAnswer: question.correctAnswer || ''
+  };
+}
 
 // START ATTEMPT
 router.post('/start', auth, async (req, res) => {
@@ -204,6 +225,8 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
       res.json({
         message: 'Exam submitted successfully',
         showResults: true,
+        allowReview: !!exam.settings.allowReview,
+        attemptId: attempt._id,
         score: attempt.score,
         totalPoints: attempt.totalPoints,
         percentage: attempt.percentage.toFixed(2),
@@ -214,6 +237,8 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
       res.json({
         message: 'Exam submitted successfully',
         showResults: false,
+        allowReview: !!exam.settings.allowReview,
+        attemptId: attempt._id,
         timeSpent: attempt.timeSpent
       });
     }
@@ -236,6 +261,104 @@ router.get('/my-attempts', auth, async (req, res) => {
     res.json(attempts);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching attempts' });
+  }
+});
+
+// ANSWER REVIEW
+// Students may review a completed attempt only when the teacher allowed it on
+// the paper, and only once the review fee (if any) is paid. Exam owners
+// (teacher/admin) always may, and never pay.
+router.get('/:attemptId/review', auth, async (req, res) => {
+  try {
+    const attempt = await ExamAttempt.findById(req.params.attemptId).populate({
+      path: 'exam',
+      populate: { path: 'questions.question' }
+    });
+
+    if (!attempt || attempt.status === 'in-progress') {
+      return res.status(404).json({ message: 'Completed attempt not found' });
+    }
+
+    const exam = attempt.exam;
+
+    const isOwner =
+      req.user.role === 'admin' ||
+      (req.user.role === 'teacher' && getQuestionId(exam.creator) === getQuestionId(req.user));
+    const isStudent = attempt.student.toString() === req.user._id.toString();
+
+    if (!isOwner && !isStudent) {
+      return res.status(403).json({ message: 'Not allowed to view this attempt' });
+    }
+
+    // Exam owners may always review; students need the teacher's permission.
+    if (isStudent && !isOwner && !exam?.settings?.allowReview) {
+      return res.status(403).json({ message: 'Review is not enabled for this exam' });
+    }
+
+    // Students pay the review fee; owners don't.
+    if (isStudent && !(await requireReviewAccess(req, res, exam, attempt))) return;
+
+    const answersByQuestion = new Map(
+      (attempt.answers || []).map(answer => [getQuestionId(answer.question), answer])
+    );
+
+    const questions = (exam.questions || [])
+      .filter(ref => ref.question)
+      .map((ref, order) => {
+        const question = ref.question;
+        const questionId = getQuestionId(question);
+        const answer = answersByQuestion.get(questionId);
+        const { correctOptionIndex, correctAnswer } = buildCorrectAnswer(question);
+
+        return {
+          order,
+          questionId,
+          questionText: question.questionText,
+          questionType: question.questionType,
+          points: ref.points || question.points || 1,
+          options: (question.options || []).map(option => ({
+            _id: option._id,
+            text: option.text
+          })),
+          selectedOption: answer?.selectedOption,
+          textAnswer: answer?.textAnswer,
+          isCorrect: answer?.isCorrect,
+          pointsEarned: answer?.pointsEarned || 0,
+          correctOptionIndex,
+          correctAnswer,
+          explanation: question.explanation || ''
+        };
+      });
+
+    const payload = {
+      attemptId: attempt._id,
+      exam: {
+        _id: exam._id,
+        title: exam.title,
+        subject: exam.subject,
+        settings: {
+          showResults: exam.settings.showResults !== false,
+          allowReview: !!exam.settings.allowReview,
+          passingMarks: exam.settings.passingMarks,
+          totalMarks: exam.settings.totalMarks
+        }
+      },
+      timeSpent: attempt.timeSpent,
+      completedAt: attempt.completedAt,
+      questions
+    };
+
+    if (exam.settings.showResults !== false) {
+      payload.score = attempt.score;
+      payload.totalPoints = attempt.totalPoints;
+      payload.percentage = attempt.percentage;
+      payload.passed = attempt.score >= exam.settings.passingMarks;
+    }
+
+    res.json(payload);
+  } catch (error) {
+    console.error('Review error:', error);
+    res.status(500).json({ message: 'Error loading review' });
   }
 });
 
