@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  AppState,
   BackHandler,
   Pressable,
   ScrollView,
@@ -111,6 +112,36 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
     };
   }, [examId]);
 
+  /* ---------------------------------------------------------- answer saving */
+  // Answers live in local state and are flushed to the server in BATCHES
+  // (see flushAnswers + the timer/AppState effects below) instead of one DB
+  // write per tap. This is what keeps a free/shared Atlas tier alive under a
+  // large cohort: 250 students x ~50 questions would otherwise be ~12,500
+  // individual writes hammering the database at once.
+  const answersRef = useRef<Record<string, { option?: number; text?: string }>>({});
+  useEffect(() => {
+    answersRef.current = answers;
+  }, [answers]);
+
+  const flushAnswers = useCallback(async () => {
+    const id = attemptIdRef.current;
+    if (!id || submittedRef.current) return;
+    const current = answersRef.current;
+    const payload = Object.entries(current)
+      .filter(([, a]) => a && (a.option !== undefined || (a.text && a.text.trim() !== '')))
+      .map(([questionId, a]) => ({
+        questionId,
+        selectedOption: a.option,
+        textAnswer: a.text,
+      }));
+    if (payload.length === 0) return;
+    try {
+      await attemptsApi.saveAnswers(id, payload);
+    } catch {
+      /* Keep answers in local state; retried on the next flush or submit. */
+    }
+  }, []);
+
   /* ----------------------------------------------------------------- submit */
   const doSubmit = useCallback(
     async (auto: boolean) => {
@@ -120,6 +151,9 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       setSubmitting(true);
 
       try {
+        // Persist the latest answers before scoring so nothing in the last
+        // batch interval is lost.
+        await flushAnswers();
         const res = await attemptsApi.submit(id);
         navigation.replace('ExamResult', {
           showResults: res.showResults,
@@ -169,6 +203,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
   useEffect(() => {
     const confirmExit = () => {
       if (submittedRef.current) return false;
+      void flushAnswers(); // best-effort; server-side timer keeps running
       void (async () => {
         const leave = await dialog.confirm(
           'Leave the exam?',
@@ -194,38 +229,31 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
   }, [dialog, navigation]);
 
   /* ---------------------------------------------------------- answer saving */
-  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-
-  const persistAnswer = useCallback(
-    (questionId: string, payload: { selectedOption?: number; textAnswer?: string }) => {
-      const id = attemptIdRef.current;
-      if (!id) return;
-      attemptsApi.saveAnswer(id, { questionId, ...payload }).catch(() => {
-        /* Answer stays in local state; retried on the next change/submit. */
-      });
-    },
-    []
-  );
-
+  // Local state updates only here — persistence happens via the batch flush in
+  // flushAnswers (timer + app background + right before submit), not per tap.
   const chooseOption = (questionId: string, optionIndex: number) => {
     setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], option: optionIndex } }));
-    persistAnswer(questionId, { selectedOption: optionIndex });
   };
 
   const writeText = (questionId: string, text: string) => {
     setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], text } }));
-    clearTimeout(saveTimers.current[questionId]);
-    saveTimers.current[questionId] = setTimeout(() => {
-      persistAnswer(questionId, { textAnswer: text });
-    }, 700);
   };
 
-  useEffect(
-    () => () => {
-      Object.values(saveTimers.current).forEach(clearTimeout);
-    },
-    []
-  );
+  // Periodic batch flush + flush when the app is backgrounded, so answers are
+  // persisted without a DB write per keystroke.
+  useEffect(() => {
+    if (!attemptId) return;
+    const iv = setInterval(() => {
+      void flushAnswers();
+    }, 15000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'background' || state === 'inactive') void flushAnswers();
+    });
+    return () => {
+      clearInterval(iv);
+      sub.remove();
+    };
+  }, [attemptId, flushAnswers]);
 
   /* ------------------------------------------------------------------- view */
   const answeredCount = useMemo(

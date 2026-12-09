@@ -51,4 +51,11 @@ const examAttemptSchema = new mongoose.Schema({
   timeSpent: Number
 });
 
+// Indexes for the hot paths: /start (exam+student+status), /my-attempts
+// (student+status), and admin listing (exam). Without these, every lookup is
+// a full collection scan — fine at 10 rows, fatal at exam scale.
+examAttemptSchema.index({ exam: 1, student: 1, status: 1 });
+examAttemptSchema.index({ student: 1, status: 1 });
+examAttemptSchema.index({ exam: 1 });
+
 module.exports = mongoose.model('ExamAttempt', examAttemptSchema);

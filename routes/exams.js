@@ -4,6 +4,28 @@ const ExamAttempt = require('../models/ExamAttempt');
 const { auth, authorize } = require('../middleware/auth');
 const crypto = require('crypto');
 
+// Tiny in-memory cache for the populated exam used by GET /:id/take. 250
+// students all loading the same exam would otherwise fire 250 populate queries
+// against a throttled Atlas tier. Questions don't change mid-exam, so a 60s TTL
+// is safe. The per-request shuffle still happens after the cache lookup, so
+// each student keeps a randomized order.
+const examCache = new Map(); // examId -> { at: number, exam: object }
+const EXAM_CACHE_TTL_MS = 60 * 1000;
+
+async function getExamForTaking(examId) {
+  const cached = examCache.get(examId);
+  const now = Date.now();
+  if (cached && now - cached.at < EXAM_CACHE_TTL_MS) {
+    return cached.exam;
+  }
+  const exam = await Exam.findById(examId).populate({
+    path: 'questions.question',
+    select: '-correctAnswer -explanation'
+  });
+  if (exam) examCache.set(examId, { at: now, exam });
+  return exam;
+}
+
 // CREATE EXAM
 router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
@@ -211,11 +233,7 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
 // GET EXAM TO TAKE
 router.get('/:id/take', auth, async (req, res) => {
   try {
-    const exam = await Exam.findById(req.params.id)
-      .populate({
-        path: 'questions.question',
-        select: '-correctAnswer -explanation'
-      });
+    const exam = await getExamForTaking(req.params.id);
 
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });

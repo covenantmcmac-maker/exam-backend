@@ -42,11 +42,54 @@ router.post('/start', auth, async (req, res) => {
   }
 });
 
-// SAVE ANSWER
+// SAVE ANSWER (single)
+// Cheap targeted update via arrayFilters instead of loading the whole attempt
+// document and re-saving it on every keystroke. On a throttled/shared Atlas
+// tier this is the difference between surviving 250 students and timing out.
 router.patch('/:attemptId/answer', auth, async (req, res) => {
   try {
     const { questionId, selectedOption, textAnswer } = req.body;
 
+    const result = await ExamAttempt.updateOne(
+      {
+        _id: req.params.attemptId,
+        student: req.user._id,
+        status: 'in-progress',
+        'answers.question': questionId
+      },
+      {
+        $set: {
+          'answers.$.selectedOption': selectedOption,
+          'answers.$.textAnswer': textAnswer
+        }
+      }
+    );
+
+    if (result.matchedCount === 0) {
+      return res.status(404).json({ message: 'Active attempt not found' });
+    }
+
+    res.json({ message: 'Answer saved' });
+  } catch (error) {
+    res.status(500).json({ message: 'Error saving answer' });
+  }
+});
+
+// SAVE ANSWERS (batch)
+// The mobile client flushes ALL current answers in one request every ~15s
+// (and again right before submit). This collapses dozens of per-question
+// writes into a single DB operation per student per interval, which is what
+// makes a free/shared Atlas tier usable for a large cohort.
+router.patch('/:attemptId/answers', auth, async (req, res) => {
+  try {
+    const { answers } = req.body; // [{ questionId, selectedOption, textAnswer }]
+
+    if (!Array.isArray(answers)) {
+      return res.status(400).json({ message: 'answers array required' });
+    }
+
+    // One read to get the canonical answers array (preserves question refs,
+    // pointsEarned, isCorrect), then overlay the client's selections.
     const attempt = await ExamAttempt.findOne({
       _id: req.params.attemptId,
       student: req.user._id,
@@ -57,21 +100,29 @@ router.patch('/:attemptId/answer', auth, async (req, res) => {
       return res.status(404).json({ message: 'Active attempt not found' });
     }
 
-    const answerIndex = attempt.answers.findIndex(
-      a => a.question && a.question.toString() === questionId
+    const byId = new Map(
+      answers.map(a => [a.questionId?.toString(), a])
     );
 
-    if (answerIndex !== -1) {
-      attempt.answers[answerIndex].selectedOption = selectedOption;
-      attempt.answers[answerIndex].textAnswer = textAnswer;
-    } else {
-      attempt.answers.push({ question: questionId, selectedOption, textAnswer });
-    }
+    const next = attempt.answers.map(a => {
+      const upd = byId.get(a.question?.toString());
+      return {
+        question: a.question,
+        selectedOption: upd ? upd.selectedOption : a.selectedOption,
+        textAnswer: upd ? upd.textAnswer : a.textAnswer,
+        isCorrect: a.isCorrect,
+        pointsEarned: a.pointsEarned
+      };
+    });
 
-    await attempt.save();
-    res.json({ message: 'Answer saved' });
+    await ExamAttempt.updateOne(
+      { _id: attempt._id },
+      { $set: { answers: next } }
+    );
+
+    res.json({ message: 'Answers saved' });
   } catch (error) {
-    res.status(500).json({ message: 'Error saving answer' });
+    res.status(500).json({ message: 'Error saving answers' });
   }
 });
 
@@ -91,11 +142,23 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
     const exam = await Exam.findById(attempt.exam)
       .populate('questions.question');
 
+    // Fetch every question needed for scoring in ONE query instead of one
+    // per answer (N+1). With 50 questions that turns 50 serial DB round-trips
+    // into 1 — the previous loop could take 20s+ on a shared Atlas tier and
+    // blow past the client's 20s timeout even with a single student.
+    const questionIds = attempt.answers
+      .map(a => a.question)
+      .filter(Boolean);
+    const questions = await Question.find({ _id: { $in: questionIds } });
+    const questionMap = new Map(
+      questions.map(q => [q._id.toString(), q])
+    );
+
     let totalScore = 0;
 
     for (let i = 0; i < attempt.answers.length; i++) {
       const answer = attempt.answers[i];
-      const question = await Question.findById(answer.question);
+      const question = questionMap.get(answer.question?.toString());
       if (!question) continue;
 
       const examQ = exam.questions.find(
