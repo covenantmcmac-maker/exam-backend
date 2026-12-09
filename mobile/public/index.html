@@ -46,9 +46,14 @@
       underneath instead of opening Netlify's promo card.
     -->
     <style id="netlify-badge-guard">
-      #nl-badge-frame {
+      #nl-badge-frame,
+      #nl-hud-frame,
+      .nl-badge,
+      #netlify-badge,
+      iframe[src*='/.netlify/'] {
         display: none !important;
         pointer-events: none !important;
+        visibility: hidden !important;
       }
     </style>
 
@@ -148,6 +153,44 @@
           observer.disconnect();
           dismiss();
         }, 10000);
+      })();
+
+      // Netlify's badge/toolbar frames are appended to <body> AFTER this
+      // document is parsed, and their ids are Netlify's to change. The CSS
+      // above covers the known ids; this sweep is the durable part: it treats
+      // any fixed-position iframe served from /.netlify/ as the badge and
+      // removes only the overlay, never a real app frame.
+      //
+      // Removing the element (rather than restyling it) also takes it out of
+      // the hit-testing path, so taps reach the button underneath.
+      (function () {
+        function isNetlifyOverlay(el) {
+          if (!el || el.tagName !== 'IFRAME') return false;
+          var src = el.getAttribute('src') || '';
+          var id = el.id || '';
+          if (/#?nl-(badge|hud)-frame/.test(id)) return true;
+          if (src.indexOf('/.netlify/') !== -1) return true;
+          // Fallback: a fixed iframe pinned to a bottom corner with an inline
+          // z-index is the badge's signature, whatever it ends up being called.
+          var style = el.getAttribute('style') || '';
+          return /position:\s*fixed/.test(style) && /z-index:\s*2\d{9,}/.test(style);
+        }
+
+        function sweep() {
+          var frames = document.querySelectorAll('iframe');
+          for (var i = 0; i < frames.length; i++) {
+            if (isNetlifyOverlay(frames[i])) frames[i].remove();
+          }
+        }
+
+        sweep();
+
+        // Catch injection whenever it happens, then stop watching.
+        var observer = new MutationObserver(sweep);
+        observer.observe(document.body, { childList: true, subtree: true });
+        setTimeout(function () {
+          observer.disconnect();
+        }, 15000);
       })();
 
       // Register the service worker for offline support and installability.
