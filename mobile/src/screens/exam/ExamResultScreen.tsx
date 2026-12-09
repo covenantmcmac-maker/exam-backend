@@ -99,15 +99,16 @@ export default function ExamResultScreen({ route, navigation }: Props) {
           </>
         )}
 
-        {allowReview && attemptId ? (
+        {allowReview && attemptId && (
           <Button
             title="Review answers"
             variant="secondary"
             onPress={() => navigation.navigate('ExamReview', { attemptId })}
             style={{ marginTop: spacing.lg }}
           />
-        ) : null}
-        <Button title="Back to home" onPress={goHome} style={{ marginTop: spacing.lg }} />
+        )}
+
+        <Button title="Back to home" onPress={goHome} style={{ marginTop: spacing.md }} />
       </ScrollView>
     </SafeAreaView>
   );

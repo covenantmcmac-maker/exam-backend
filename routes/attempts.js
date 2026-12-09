@@ -4,11 +4,111 @@ const Exam = require('../models/Exam');
 const Question = require('../models/Question');
 const { auth, authorize } = require('../middleware/auth');
 const { requireEntryPayment, requireReviewAccess } = require('../services/payment-access');
+const { requireExamAvailability, requireTeacherExamAccess } = require('../services/exam-access');
+
+const MAX_SECURITY_WARNINGS = 3;
+const MAX_SAFE_MODE_VIOLATIONS = 3;
+const SAFE_MODE_VIOLATION_TYPES = ['copy', 'paste', 'screenshot', 'app-background', 'print-screen'];
 
 function getQuestionId(value) {
   if (!value) return '';
   if (value._id) return value._id.toString();
   return value.toString();
+}
+
+function buildSubmitResult(exam, attempt, message = 'Exam submitted successfully') {
+  const base = {
+    message,
+    showResults: exam.settings.showResults !== false,
+    allowReview: !!exam.settings.allowReview,
+    attemptId: attempt._id,
+    timeSpent: attempt.timeSpent
+  };
+
+  if (exam.settings.showResults === false) {
+    return base;
+  }
+
+  return {
+    ...base,
+    score: attempt.score,
+    totalPoints: attempt.totalPoints,
+    percentage: (attempt.percentage || 0).toFixed(2),
+    passed: attempt.score >= exam.settings.passingMarks
+  };
+}
+
+/** Grade and close an active attempt. Used for manual and policy submissions. */
+async function finalizeAttempt(attempt, exam, { message, forced = false, securityAutoSubmit = false } = {}) {
+  let totalScore = 0;
+  const examQuestions = exam.questions || [];
+
+  for (let i = 0; i < attempt.answers.length; i++) {
+    const answer = attempt.answers[i];
+    const questionId = getQuestionId(answer.question);
+    const examQ = examQuestions.find(
+      q => q.question && getQuestionId(q.question) === questionId
+    );
+    const question = examQ?.question || await Question.findById(answer.question);
+    if (!question) continue;
+
+    const maxPoints = examQ?.points || question.points || 1;
+
+    if (question.questionType === 'multiple-choice' ||
+        question.questionType === 'true-false') {
+      const correctIndex = (question.options || []).findIndex(o => o.isCorrect);
+      const isCorrect = answer.selectedOption === correctIndex;
+      attempt.answers[i].isCorrect = isCorrect;
+      attempt.answers[i].pointsEarned = isCorrect ? maxPoints : 0;
+      if (isCorrect) totalScore += maxPoints;
+    } else if (question.questionType === 'short-answer' ||
+               question.questionType === 'fill-blank') {
+      const expected = (question.correctAnswer || '').toLowerCase().trim();
+      const given = (answer.textAnswer || '').toLowerCase().trim();
+      const isCorrect = expected !== '' && given === expected;
+      attempt.answers[i].isCorrect = isCorrect;
+      attempt.answers[i].pointsEarned = isCorrect ? maxPoints : 0;
+      if (isCorrect) totalScore += maxPoints;
+    }
+  }
+
+  attempt.totalPoints = attempt.totalPoints || exam.settings.totalMarks || 0;
+  attempt.score = totalScore;
+  attempt.percentage = attempt.totalPoints > 0
+    ? (totalScore / attempt.totalPoints) * 100
+    : 0;
+  attempt.status = 'completed';
+  attempt.forcedSubmission = forced;
+  attempt.completedAt = new Date();
+  attempt.timeSpent = Math.floor(
+    (attempt.completedAt - attempt.startedAt) / 1000
+  );
+
+  if (securityAutoSubmit) {
+    attempt.securityViolations = attempt.securityViolations || {};
+    attempt.securityViolations.autoSubmitted = true;
+  }
+
+  await attempt.save();
+  return { exam, result: buildSubmitResult(exam, attempt, message) };
+}
+
+function sanitizeStudentAttempt(attempt) {
+  const obj = attempt.toObject ? attempt.toObject() : attempt;
+  const exam = obj.exam && typeof obj.exam === 'object' ? obj.exam : null;
+  const showResults = exam?.settings?.showResults !== false;
+  const allowReview = !!exam?.settings?.allowReview;
+
+  obj.canReview = allowReview;
+  delete obj.answers;
+
+  if (!showResults) {
+    obj.resultsHidden = true;
+    delete obj.score;
+    delete obj.percentage;
+  }
+
+  return obj;
 }
 
 function buildCorrectAnswer(question) {
@@ -36,6 +136,8 @@ router.post('/start', auth, async (req, res) => {
       return res.status(404).json({ message: 'Exam not found' });
     }
 
+    if (!(await requireTeacherExamAccess(req, res, exam))) return;
+
     // Paid past-question papers: no payment → no start.
     if (!(await requireEntryPayment(req, res, exam))) return;
 
@@ -48,6 +150,8 @@ router.post('/start', auth, async (req, res) => {
     if (existingAttempt) {
       return res.json({ message: 'Resuming attempt', attempt: existingAttempt });
     }
+
+    if (!(await requireExamAvailability(req, res, exam))) return;
 
     const attempt = new ExamAttempt({
       exam: examId,
@@ -67,54 +171,11 @@ router.post('/start', auth, async (req, res) => {
   }
 });
 
-// SAVE ANSWER (single)
-// Cheap targeted update via arrayFilters instead of loading the whole attempt
-// document and re-saving it on every keystroke. On a throttled/shared Atlas
-// tier this is the difference between surviving 250 students and timing out.
+// SAVE ANSWER
 router.patch('/:attemptId/answer', auth, async (req, res) => {
   try {
     const { questionId, selectedOption, textAnswer } = req.body;
 
-    const result = await ExamAttempt.updateOne(
-      {
-        _id: req.params.attemptId,
-        student: req.user._id,
-        status: 'in-progress',
-        'answers.question': questionId
-      },
-      {
-        $set: {
-          'answers.$.selectedOption': selectedOption,
-          'answers.$.textAnswer': textAnswer
-        }
-      }
-    );
-
-    if (result.matchedCount === 0) {
-      return res.status(404).json({ message: 'Active attempt not found' });
-    }
-
-    res.json({ message: 'Answer saved' });
-  } catch (error) {
-    res.status(500).json({ message: 'Error saving answer' });
-  }
-});
-
-// SAVE ANSWERS (batch)
-// The mobile client flushes ALL current answers in one request every ~15s
-// (and again right before submit). This collapses dozens of per-question
-// writes into a single DB operation per student per interval, which is what
-// makes a free/shared Atlas tier usable for a large cohort.
-router.patch('/:attemptId/answers', auth, async (req, res) => {
-  try {
-    const { answers } = req.body; // [{ questionId, selectedOption, textAnswer }]
-
-    if (!Array.isArray(answers)) {
-      return res.status(400).json({ message: 'answers array required' });
-    }
-
-    // One read to get the canonical answers array (preserves question refs,
-    // pointsEarned, isCorrect), then overlay the client's selections.
     const attempt = await ExamAttempt.findOne({
       _id: req.params.attemptId,
       student: req.user._id,
@@ -125,29 +186,132 @@ router.patch('/:attemptId/answers', auth, async (req, res) => {
       return res.status(404).json({ message: 'Active attempt not found' });
     }
 
-    const byId = new Map(
-      answers.map(a => [a.questionId?.toString(), a])
+    const answerIndex = attempt.answers.findIndex(
+      a => a.question && a.question.toString() === questionId
     );
 
-    const next = attempt.answers.map(a => {
-      const upd = byId.get(a.question?.toString());
-      return {
-        question: a.question,
-        selectedOption: upd ? upd.selectedOption : a.selectedOption,
-        textAnswer: upd ? upd.textAnswer : a.textAnswer,
-        isCorrect: a.isCorrect,
-        pointsEarned: a.pointsEarned
-      };
+    if (answerIndex !== -1) {
+      attempt.answers[answerIndex].selectedOption = selectedOption;
+      attempt.answers[answerIndex].textAnswer = textAnswer;
+    } else {
+      attempt.answers.push({ question: questionId, selectedOption, textAnswer });
+    }
+
+    await attempt.save();
+    res.json({ message: 'Answer saved' });
+  } catch (error) {
+    res.status(500).json({ message: 'Error saving answer' });
+  }
+});
+
+// RECORD SAFE EXAM MODE VIOLATION
+router.post('/:attemptId/security-flag', auth, async (req, res) => {
+  try {
+    const reason = (req.body.reason || 'Student left the exam page').toString().slice(0, 200);
+
+    const attempt = await ExamAttempt.findOne({
+      _id: req.params.attemptId,
+      student: req.user._id
     });
 
-    await ExamAttempt.updateOne(
-      { _id: attempt._id },
-      { $set: { answers: next } }
-    );
+    if (!attempt) {
+      return res.status(404).json({ message: 'Attempt not found' });
+    }
 
-    res.json({ message: 'Answers saved' });
+    if (attempt.status !== 'in-progress') {
+      const exam = await Exam.findById(attempt.exam);
+      return res.json({
+        message: 'Attempt has already been submitted',
+        warningCount: attempt.securityViolations?.count || 0,
+        warningsRemaining: 0,
+        autoSubmitted: !!attempt.securityViolations?.autoSubmitted,
+        result: exam ? buildSubmitResult(exam, attempt) : undefined
+      });
+    }
+
+    attempt.securityViolations = attempt.securityViolations || { count: 0, events: [] };
+    attempt.securityViolations.count = (attempt.securityViolations.count || 0) + 1;
+    attempt.securityViolations.events = attempt.securityViolations.events || [];
+    attempt.securityViolations.events.push({ reason, occurredAt: new Date() });
+
+    const warningCount = attempt.securityViolations.count;
+
+    if (warningCount >= MAX_SECURITY_WARNINGS) {
+      const exam = await Exam.findById(attempt.exam).populate('questions.question');
+      if (!exam) {
+        return res.status(404).json({ message: 'Exam not found' });
+      }
+      const { result } = await finalizeAttempt(attempt, exam, {
+        message: 'Exam auto-submitted after repeated safe exam mode warnings',
+        securityAutoSubmit: true
+      });
+      return res.json({
+        message: 'Exam auto-submitted after repeated safe exam mode warnings',
+        warningCount,
+        warningsRemaining: 0,
+        autoSubmitted: true,
+        result
+      });
+    }
+
+    await attempt.save();
+    res.json({
+      message: 'Safe exam mode warning recorded',
+      warningCount,
+      warningsRemaining: MAX_SECURITY_WARNINGS - warningCount,
+      autoSubmitted: false
+    });
   } catch (error) {
-    res.status(500).json({ message: 'Error saving answers' });
+    console.error('Security flag error:', error);
+    res.status(500).json({ message: 'Error recording safe exam mode warning' });
+  }
+});
+
+// REPORT SAFE-MODE VIOLATION
+// The server owns the three-strike decision, so reloading the client cannot reset it.
+router.post('/:attemptId/violation', auth, async (req, res) => {
+  try {
+    const type = req.body.type;
+    if (!SAFE_MODE_VIOLATION_TYPES.includes(type)) {
+      return res.status(400).json({ message: 'Invalid violation type' });
+    }
+
+    const attempt = await ExamAttempt.findOne({
+      _id: req.params.attemptId,
+      student: req.user._id,
+      status: 'in-progress'
+    });
+    if (!attempt) return res.status(404).json({ message: 'Active attempt not found' });
+
+    const exam = await Exam.findById(attempt.exam).populate('questions.question');
+    if (!exam || !exam.settings.safeMode) {
+      return res.status(403).json({ message: 'Safe mode is not enabled for this exam' });
+    }
+
+    attempt.violations.push({ type, occurredAt: new Date() });
+    const violationCount = attempt.violations.length;
+    if (violationCount >= MAX_SAFE_MODE_VIOLATIONS) {
+      const { result } = await finalizeAttempt(attempt, exam, {
+        message: 'Three safe-mode violations recorded. Exam submitted automatically.',
+        forced: true
+      });
+      return res.json({
+        message: 'Three safe-mode violations recorded. Exam submitted automatically.',
+        violationCount,
+        submitted: true,
+        result
+      });
+    }
+
+    await attempt.save();
+    res.json({
+      message: `Safe-mode violation ${violationCount} of ${MAX_SAFE_MODE_VIOLATIONS} recorded.`,
+      violationCount,
+      submitted: false
+    });
+  } catch (error) {
+    console.error('Safe-mode violation error:', error);
+    res.status(500).json({ message: 'Could not record safe-mode violation' });
   }
 });
 
@@ -156,95 +320,27 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
   try {
     const attempt = await ExamAttempt.findOne({
       _id: req.params.attemptId,
-      student: req.user._id,
-      status: 'in-progress'
+      student: req.user._id
     });
 
     if (!attempt) {
-      return res.status(404).json({ message: 'Active attempt not found' });
+      return res.status(404).json({ message: 'Attempt not found' });
     }
 
-    const exam = await Exam.findById(attempt.exam)
-      .populate('questions.question');
-
-    // Fetch every question needed for scoring in ONE query instead of one
-    // per answer (N+1). With 50 questions that turns 50 serial DB round-trips
-    // into 1 — the previous loop could take 20s+ on a shared Atlas tier and
-    // blow past the client's 20s timeout even with a single student.
-    const questionIds = attempt.answers
-      .map(a => a.question)
-      .filter(Boolean);
-    const questions = await Question.find({ _id: { $in: questionIds } });
-    const questionMap = new Map(
-      questions.map(q => [q._id.toString(), q])
-    );
-
-    let totalScore = 0;
-
-    for (let i = 0; i < attempt.answers.length; i++) {
-      const answer = attempt.answers[i];
-      const question = questionMap.get(answer.question?.toString());
-      if (!question) continue;
-
-      const examQ = exam.questions.find(
-        q => q.question._id.toString() === answer.question.toString()
-      );
-      const maxPoints = examQ?.points || question.points || 1;
-
-      if (question.questionType === 'multiple-choice' ||
-          question.questionType === 'true-false') {
-        const correctIndex = question.options.findIndex(o => o.isCorrect);
-        const isCorrect = answer.selectedOption === correctIndex;
-        attempt.answers[i].isCorrect = isCorrect;
-        attempt.answers[i].pointsEarned = isCorrect ? maxPoints : 0;
-        if (isCorrect) totalScore += maxPoints;
-      } else if (question.questionType === 'short-answer' ||
-                 question.questionType === 'fill-blank') {
-        const isCorrect = answer.textAnswer?.toLowerCase().trim() ===
-                         question.correctAnswer?.toLowerCase().trim();
-        attempt.answers[i].isCorrect = isCorrect;
-        attempt.answers[i].pointsEarned = isCorrect ? maxPoints : 0;
-        if (isCorrect) totalScore += maxPoints;
-      }
+    if (attempt.status !== 'in-progress') {
+      const exam = await Exam.findById(attempt.exam);
+      if (!exam) return res.status(404).json({ message: 'Exam not found' });
+      return res.json(buildSubmitResult(exam, attempt, 'Exam already submitted'));
     }
 
-    attempt.score = totalScore;
-    attempt.percentage = attempt.totalPoints > 0
-      ? (totalScore / attempt.totalPoints) * 100
-      : 0;
-    attempt.status = 'completed';
-    attempt.completedAt = new Date();
-    attempt.timeSpent = Math.floor(
-      (attempt.completedAt - attempt.startedAt) / 1000
-    );
+    const exam = await Exam.findById(attempt.exam).populate('questions.question');
+    if (!exam) return res.status(404).json({ message: 'Exam not found' });
 
-    await attempt.save();
-
-    // Check if teacher wants to show results
-    if (exam.settings.showResults) {
-      res.json({
-        message: 'Exam submitted successfully',
-        showResults: true,
-        allowReview: !!exam.settings.allowReview,
-        attemptId: attempt._id,
-        score: attempt.score,
-        totalPoints: attempt.totalPoints,
-        percentage: attempt.percentage.toFixed(2),
-        timeSpent: attempt.timeSpent,
-        passed: attempt.score >= exam.settings.passingMarks
-      });
-    } else {
-      res.json({
-        message: 'Exam submitted successfully',
-        showResults: false,
-        allowReview: !!exam.settings.allowReview,
-        attemptId: attempt._id,
-        timeSpent: attempt.timeSpent
-      });
-    }
+    const { result } = await finalizeAttempt(attempt, exam);
+    res.json(result);
   } catch (error) {
     console.error('Submit error:', error);
-    res.status(500).json({ message: 'Error submitting exam' });
+    res.status(error.status || 500).json({ message: error.status ? error.message : 'Error submitting exam' });
   }
 });
 
@@ -258,16 +354,16 @@ router.get('/my-attempts', auth, async (req, res) => {
     .populate('exam', 'title subject settings')
     .sort({ completedAt: -1 });
 
-    res.json(attempts);
+    res.json(attempts.map(sanitizeStudentAttempt));
   } catch (error) {
     res.status(500).json({ message: 'Error fetching attempts' });
   }
 });
 
-// ANSWER REVIEW
-// Students may review a completed attempt only when the teacher allowed it on
-// the paper, and only once the review fee (if any) is paid. Exam owners
-// (teacher/admin) always may, and never pay.
+// REVIEW A COMPLETED ATTEMPT
+// Students see their script plus the correct answers and explanations.
+// Locked behind the exam's review fee (teacher exams: teacher-set fee;
+// past papers: platform fee). Exam owners (teacher/admin) get in for free.
 router.get('/:attemptId/review', auth, async (req, res) => {
   try {
     const attempt = await ExamAttempt.findById(req.params.attemptId).populate({

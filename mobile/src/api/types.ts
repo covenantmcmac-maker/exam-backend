@@ -1,7 +1,5 @@
 export type Role = 'student' | 'teacher' | 'admin';
 
-export type AccessType = 'paid' | 'free';
-
 export type ExamSource = 'teacher' | 'past';
 
 export interface ExamPricing {
@@ -10,7 +8,6 @@ export interface ExamPricing {
   currency: string;
 }
 
-/** Public platform configuration from GET /api/config. */
 export interface AppConfig {
   currency: string;
   currencySymbol: string;
@@ -119,14 +116,20 @@ export interface AdminPaymentsResult {
   };
 }
 
+export type AccessType = 'paid' | 'free';
+
 export interface User {
   id?: string;
   _id?: string;
   name: string;
   email: string;
   role: Role;
-  /** 'paid' (default) or 'free' when an admin granted this user free access. */
+  /**
+   * 'paid' (default) or 'free' when an admin waived this student's one-time
+   * registration fee. Free access does NOT cover exam entry or answer review.
+   */
   accessType?: AccessType;
+  mustChangePassword?: boolean;
   createdAt?: string;
 }
 
@@ -157,6 +160,25 @@ export interface Question {
   explanation?: string;
   image?: string;
   createdAt?: string;
+  // Past Questions feature
+  isPastQuestion?: boolean;
+  movedToPastAt?: string | null;
+  pastQuestionYear?: number | null;
+  pastQuestionSession?: string | null;
+  pastQuestionExamType?: string | null;
+  originalCreator?: { _id?: string; name?: string } | string | null;
+  creator?: { _id?: string; name?: string } | string;
+}
+
+export interface PastQuestionsStats {
+  overview: {
+    total: number;
+    subjects: string[];
+    years: number[];
+    subjectCount?: number;
+  };
+  bySubject: { _id: string; count: number }[];
+  byYear: { _id: number; count: number }[];
 }
 
 export interface ExamSettings {
@@ -168,6 +190,7 @@ export interface ExamSettings {
   showResults: boolean;
   allowReview: boolean;
   maxAttempts: number;
+  safeMode: boolean;
   startDate?: string | null;
   endDate?: string | null;
   isPublished: boolean;
@@ -185,7 +208,6 @@ export interface Exam {
   title: string;
   description?: string;
   subject?: string;
-  /** 'teacher' exams are free by access code; 'past' papers are sold. */
   source?: ExamSource;
   year?: number;
   pricing?: ExamPricing;
@@ -193,6 +215,8 @@ export interface Exam {
   questions: ExamQuestionRef[];
   settings: ExamSettings;
   accessCode?: string;
+  salesCount?: number;
+  totalRevenue?: number;
   createdAt?: string;
 }
 
@@ -204,32 +228,47 @@ export interface AttemptAnswer {
   pointsEarned?: number;
 }
 
+export interface SecurityViolations {
+  count: number;
+  autoSubmitted?: boolean;
+  events?: { reason?: string; occurredAt?: string }[];
+}
+
 export interface ExamAttempt {
   _id: string;
   exam: Exam | string;
   student: User | string;
-  answers: AttemptAnswer[];
-  score: number;
-  totalPoints: number;
-  percentage: number;
+  answers?: AttemptAnswer[];
+  score?: number;
+  totalPoints?: number;
+  percentage?: number;
   status: 'in-progress' | 'completed' | 'timed-out' | 'graded';
   startedAt: string;
   completedAt?: string;
   timeSpent?: number;
+  securityViolations?: SecurityViolations;
+  canReview?: boolean;
+  resultsHidden?: boolean;
 }
 
 export interface SubmitResult {
   message: string;
   showResults: boolean;
-  /** True when the teacher enabled answer review for this paper. */
   allowReview?: boolean;
-  /** Needed to open the review screen. */
   attemptId?: string;
   score?: number;
   totalPoints?: number;
   percentage?: string;
   timeSpent?: number;
   passed?: boolean;
+}
+
+export interface SecurityFlagResult {
+  message: string;
+  warningCount: number;
+  warningsRemaining: number;
+  autoSubmitted: boolean;
+  result?: SubmitResult;
 }
 
 export interface ReviewQuestion {
@@ -281,10 +320,12 @@ export interface AdminStats {
   totalQuestions: number;
   totalAttempts: number;
   completedAttempts: number;
-  /** Platform-wide registration fee settings. */
-  registration?: AdminPlatformConfig;
-  /** Revenue summary across every settled payment. */
-  payments?: {
+  registration?: {
+    studentRegistrationFee: number;
+    applyRegistrationFeeToExistingStudents: boolean;
+    studentRegistrationFeeActivatedAt?: string | null;
+  };
+  payments: {
     total: number;
     entryCount: number;
     reviewCount: number;

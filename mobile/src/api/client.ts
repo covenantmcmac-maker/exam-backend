@@ -7,8 +7,8 @@ const USER_KEY = '@exam_user';
 export class ApiError extends Error {
   status: number;
   /** The parsed error body, when the server sent one (e.g. 402 fee details). */
-  data?: Record<string, any>;
-  constructor(message: string, status: number, data?: Record<string, any>) {
+  data?: Record<string, unknown>;
+  constructor(message: string, status: number, data?: Record<string, unknown>) {
     super(message);
     this.name = 'ApiError';
     this.status = status;

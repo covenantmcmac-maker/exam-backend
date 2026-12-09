@@ -25,11 +25,16 @@ const userSchema = new mongoose.Schema({
     default: 'student'
   },
   // 'paid' = normal access, 'free' = admin granted free access to this user.
-  // Everyone defaults to 'paid'; the admin panel can flip selected users to 'free'.
+  // Free access waives the ONE-TIME REGISTRATION FEE only; exam entry and
+  // answer-review fees are still charged.
   accessType: {
     type: String,
     enum: ['paid', 'free'],
     default: 'paid'
+  },
+  mustChangePassword: {
+    type: Boolean,
+    default: false
   },
   createdAt: {
     type: Date,

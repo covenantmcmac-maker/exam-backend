@@ -7,6 +7,8 @@ const path = require('path');
 // Load environment variables
 dotenv.config();
 
+const backfillSubject = require('./scripts/backfill-subject');
+
 // Create express app
 const app = express();
 
@@ -22,7 +24,8 @@ app.use(cors({
     'http://localhost:3000',   // Create React App dev server
     'http://localhost:8081',   // Expo web dev server (npm run web)
     'http://localhost:8080',   // local PWA preview (npm run serve:pwa)
-    'https://macmultimediaexams.netlify.app'
+    'https://macmultimediaexams.netlify.app',
+    'https://macmultimediaexam.netlify.app'
   ],
   credentials: true
 }));
@@ -36,36 +39,19 @@ app.use(express.json({
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
 
 // Connect to MongoDB
-//
-// Connection tuning matters under burst load. With ~250 students starting an
-// exam at once, the default driver pool (maxPoolSize: 100) plus a MongoDB
-// Atlas free/shared tier (M0 = 100 connections TOTAL for the whole cluster)
-// is exhausted almost immediately — every extra instance Render spins up
-// keeps its own pool, so you blow past the cluster cap and clients see
-// "cannot connect to server". We raise the pool, force IPv4 (avoids DNS
-// lookup hangs on some hosts), and set timeouts so a slow query fails fast
-// instead of pinning a pooled connection forever and starving everyone.
-const mongooseOptions = {
-  // IMPORTANT for free/shared Atlas tiers (M0 = 100 connections TOTAL for the
-  // whole cluster): keep this well under the cap, and run a SINGLE Render
-  // instance. If you run 2 instances each with a pool of 50 you'll hit the
-  // cluster cap and clients see "cannot connect". 50 leaves headroom on M0 for
-  // other transient connections (mongoose internal, etc.).
-  maxPoolSize: 50,
-  minPoolSize: 2,             // a couple of warm connections, not 10
-  maxIdleTimeMS: 30000,       // recycle idle sockets
-  serverSelectionTimeoutMS: 10000,
-  socketTimeoutMS: 30000,     // release a stuck connection faster under load
-  family: 4                   // use IPv4 only
-};
-mongoose.connect(process.env.MONGODB_URI, mongooseOptions)
-  .then(() => console.log('✅ MongoDB Connected Successfully'))
-  .catch(err => console.log('❌ MongoDB Connection Error:', err));
+mongoose.connect(process.env.MONGODB_URI)
+  .then(async () => {
+    console.log('✅ MongoDB Connected Successfully');
 
-// Surface transient pool/connection errors instead of failing silently.
-mongoose.connection.on('error', err => {
-  console.error('❌ MongoDB connection error:', err.message);
-});
+    // Repair legacy questions after the connection is ready. A migration
+    // failure must never prevent the API from starting.
+    try {
+      await backfillSubject({ log: console.log });
+    } catch (err) {
+      console.warn('⚠️ Subject backfill failed; continuing startup:', err);
+    }
+  })
+  .catch(err => console.log('❌ MongoDB Connection Error:', err));
 
 // Test route
 app.get('/', (req, res) => {
@@ -109,11 +95,6 @@ app.use((err, req, res, next) => {
 
 // Start server
 const PORT = process.env.PORT || 5000;
-const server = app.listen(PORT, () => {
+app.listen(PORT, () => {
   console.log(`🚀 Server running on http://localhost:${PORT}`);
 });
-
-// Keep-alive tuning so Render's proxy doesn't drop long-lived connections
-// mid-exam (Render's idle timeout is ~55s; stay just under it).
-server.keepAliveTimeout = 65000;
-server.headersTimeout = 66000;

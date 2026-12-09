@@ -11,7 +11,6 @@ const examSchema = new mongoose.Schema({
     ref: 'User',
     required: true
   },
-  subject: String,
   // Who owns the paper:
   //   'teacher' — a teacher's own exam, shared by access code, FREE to take.
   //   'past'    — platform-owned past question paper, sold by the platform.
@@ -39,6 +38,7 @@ const examSchema = new mongoose.Schema({
       default: 'NGN'
     }
   },
+  subject: String,
   questions: [
     {
       question: {
@@ -85,6 +85,18 @@ const examSchema = new mongoose.Schema({
     maxAttempts: {
       type: Number,
       default: 1
+    },
+    // Locks down the exam client and automatically submits after 3 violations.
+    // Strict mode blocks copying and captures integrity violations while an
+    // attempt is open. Three violations automatically submit the attempt.
+    safeMode: {
+      type: Boolean,
+      default: false
+    },
+    maxViolations: {
+      type: Number,
+      default: 3,
+      min: 1
     },
     startDate: Date,
     endDate: Date,

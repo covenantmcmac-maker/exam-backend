@@ -11,6 +11,7 @@
     "expo": "~57.0.8",
     "expo-constants": "^57.0.7",
     "expo-document-picker": "~57.0.1",
+    "expo-screen-capture": "~8.0.8",
     "expo-status-bar": "~57.0.1",
     "react": "19.2.3",
     "react-dom": "^19.2.3",
@@ -35,8 +36,10 @@
     "build:web:mock": "EXPO_PUBLIC_API_URL=http://127.0.0.1:5099 expo export --platform web --output-dir /tmp/webpreview --clear",
     "mock:api": "node scripts/mock-server.js 5099",
     "test:api": "node scripts/smoke-test.mjs",
+    "test:perf": "node scripts/test-exam-builder-perf.mjs",
+    "test:csv": "node scripts/test-csv-export.mjs",
     "test:e2e": "node scripts/e2e-web.cjs",
-    "test": "npm run typecheck && npm run test:api",
+    "test": "npm run typecheck && npm run test:api && npm run test:perf && npm run test:csv",
     "build:pwa": "expo export --platform web --output-dir dist --clear && node scripts/build-pwa.mjs dist",
     "build:pwa:mock": "EXPO_PUBLIC_API_URL=http://127.0.0.1:5099 expo export --platform web --output-dir /tmp/webpreview --clear && node scripts/build-pwa.mjs /tmp/webpreview",
     "serve:pwa": "node scripts/serve-pwa.mjs dist 8080",
@@ -44,7 +47,7 @@
     "test:badge": "node scripts/test-netlify-badge.cjs",
     "test:sw": "node scripts/test-sw-runtime.mjs",
     "test:pwa:ui": "node scripts/test-pwa-ui.cjs",
-    "test:all": "npm run typecheck && npm run test:api && npm run build:pwa && npm run test:pwa && npm run test:badge && npm run test:sw && npm run build:pwa:mock && npm run test:e2e && npm run test:pwa:ui",
+    "test:all": "npm run typecheck && npm run test:api && npm run test:perf && npm run test:csv && npm run build:pwa && npm run test:pwa && npm run test:sw && npm run build:pwa:mock && npm run test:e2e && npm run test:pwa:ui",
     "check:deploy": "node scripts/check-deploy.mjs"
   },
   "private": true

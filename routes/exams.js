@@ -4,30 +4,13 @@ const ExamAttempt = require('../models/ExamAttempt');
 const Payment = require('../models/Payment');
 const { auth, authorize } = require('../middleware/auth');
 const { requireEntryPayment, getPricing, hasPaidEntry } = require('../services/payment-access');
+const {
+  grantTeacherExamAccess,
+  requireTeacherExamAccess,
+  requireExamAvailability,
+} = require('../services/exam-access');
 const paystack = require('../services/paystack');
 const crypto = require('crypto');
-
-// Tiny in-memory cache for the populated exam used by GET /:id/take. 250
-// students all loading the same exam would otherwise fire 250 populate queries
-// against a throttled Atlas tier. Questions don't change mid-exam, so a 60s TTL
-// is safe. The per-request shuffle still happens after the cache lookup, so
-// each student keeps a randomized order.
-const examCache = new Map(); // examId -> { at: number, exam: object }
-const EXAM_CACHE_TTL_MS = 60 * 1000;
-
-async function getExamForTaking(examId) {
-  const cached = examCache.get(examId);
-  const now = Date.now();
-  if (cached && now - cached.at < EXAM_CACHE_TTL_MS) {
-    return cached.exam;
-  }
-  const exam = await Exam.findById(examId).populate({
-    path: 'questions.question',
-    select: '-correctAnswer -explanation'
-  });
-  if (exam) examCache.set(examId, { at: now, exam });
-  return exam;
-}
 
 // CREATE EXAM
 router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
@@ -112,6 +95,7 @@ router.get('/my-past', auth, authorize('teacher', 'admin'), async (req, res) => 
     }).sort({ createdAt: -1 });
 
     // Enrich with sales counts
+    const Payment = require('../models/Payment');
     const enriched = await Promise.all(
       exams.map(async (exam) => {
         const sales = await Payment.countDocuments({
@@ -134,6 +118,66 @@ router.get('/my-past', auth, authorize('teacher', 'admin'), async (req, res) => 
   } catch (error) {
     console.error('My past papers error:', error);
     res.status(500).json({ message: 'Error fetching your past questions' });
+  }
+});
+
+// JOIN EXAM
+router.post('/join', auth, async (req, res) => {
+  try {
+    const { accessCode } = req.body;
+
+    if (!accessCode) {
+      return res.status(400).json({ message: 'Please enter access code' });
+    }
+
+    const exam = await Exam.findOne({
+      accessCode: accessCode.toUpperCase(),
+      'settings.isPublished': true,
+      source: { $ne: 'past' } // past papers are NOT joinable by access code
+    }).populate('creator', 'name');
+
+    if (!exam) {
+      return res.status(404).json({ message: 'Invalid access code or exam not published' });
+    }
+
+    if (!(await requireExamAvailability(req, res, exam))) return;
+
+    await grantTeacherExamAccess(req.user._id, exam._id);
+
+    res.json({ message: 'Access granted', exam });
+  } catch (error) {
+    console.error('Join exam error:', error);
+    res.status(500).json({ message: 'Error joining exam' });
+  }
+});
+
+// PUBLIC JOIN now requires auth and behaves like /join.
+router.post('/join-public', auth, async (req, res) => {
+  try {
+    const { accessCode } = req.body;
+
+    if (!accessCode) {
+      return res.status(400).json({ message: 'Please enter access code' });
+    }
+
+    const exam = await Exam.findOne({
+      accessCode: accessCode.toUpperCase(),
+      'settings.isPublished': true,
+      source: { $ne: 'past' }
+    }).populate('creator', 'name');
+
+    if (!exam) {
+      return res.status(404).json({ message: 'Invalid access code or exam not published' });
+    }
+
+    if (!(await requireExamAvailability(req, res, exam))) return;
+
+    await grantTeacherExamAccess(req.user._id, exam._id);
+
+    res.json({ message: 'Access granted', exam });
+  } catch (error) {
+    console.error('Join-public exam error:', error);
+    res.status(500).json({ message: 'Error joining exam' });
   }
 });
 
@@ -166,7 +210,6 @@ router.get('/past', auth, async (req, res) => {
     const now = new Date();
     const list = await Promise.all(exams.map(async (exam) => {
       const pricing = getPricing(exam);
-      // Free access covers registration only, so it never counts as purchase.
       const purchasedEntry = pricing.entryFee > 0
         ? await hasPaidEntry(req.user._id, exam._id)
         : true;
@@ -325,7 +368,8 @@ router.patch('/:id/pricing', auth, authorize('teacher', 'admin'), async (req, re
     }
     const { entryFee, reviewFee } = req.body;
     if (entryFee !== undefined) {
-      exam.pricing.entryFee = Math.max(0, Number(entryFee) || 0);
+      const v = Math.max(0, Number(entryFee) || 0);
+      exam.pricing.entryFee = v;
     }
     if (reviewFee !== undefined) {
       exam.pricing.reviewFee = Math.max(0, Number(reviewFee) || 0);
@@ -335,119 +379,6 @@ router.patch('/:id/pricing', auth, authorize('teacher', 'admin'), async (req, re
   } catch (error) {
     console.error('Update pricing error:', error);
     res.status(500).json({ message: 'Error updating pricing.' });
-  }
-});
-
-// JOIN EXAM
-router.post('/join', auth, async (req, res) => {
-  try {
-    const { accessCode } = req.body;
-
-    if (!accessCode) {
-      return res.status(400).json({ message: 'Please enter access code' });
-    }
-
-    const exam = await Exam.findOne({
-      accessCode: accessCode.toUpperCase(),
-      'settings.isPublished': true,
-      source: { $ne: 'past' } // past papers are NOT joinable by access code
-    }).populate('creator', 'name');
-
-    if (!exam) {
-      return res.status(404).json({ message: 'Invalid access code or exam not published' });
-    }
-
-    const now = new Date();
-    if (exam.settings.startDate) {
-      const startDate = new Date(exam.settings.startDate);
-      if (!isNaN(startDate.getTime()) && now < startDate) {
-        return res.status(400).json({
-          message: 'Exam has not started yet. Starts: ' + startDate.toLocaleString()
-        });
-      }
-    }
-    if (exam.settings.endDate) {
-      const endDate = new Date(exam.settings.endDate);
-      if (!isNaN(endDate.getTime()) && now > endDate) {
-        return res.status(400).json({
-          message: 'Exam has ended on: ' + endDate.toLocaleString()
-        });
-      }
-    }
-
-    const attemptCount = await ExamAttempt.countDocuments({
-      exam: exam._id,
-      student: req.user._id,
-      status: { $ne: 'in-progress' }
-    });
-
-    if (attemptCount >= exam.settings.maxAttempts) {
-      return res.status(400).json({ message: 'Maximum attempts reached' });
-    }
-
-    res.json({ message: 'Access granted', exam });
-  } catch (error) {
-    res.status(500).json({ message: 'Error joining exam' });
-  }
-});
-
-// PUBLIC JOIN - No auth
-router.post('/join-public', async (req, res) => {
-  try {
-    const { accessCode } = req.body;
-
-    if (!accessCode) {
-      return res.status(400).json({ message: 'Access code required' });
-    }
-
-    const exam = await Exam.findOne({
-      accessCode: accessCode.toUpperCase(),
-      'settings.isPublished': true,
-      source: { $ne: 'past' } // past papers are NOT joinable by access code
-    }).populate('creator', 'name');
-
-    if (!exam) {
-      return res.status(404).json({
-        message: 'Exam not found or not published'
-      });
-    }
-
-    const now = new Date();
-    if (exam.settings.startDate) {
-      const startDate = new Date(exam.settings.startDate);
-      if (!isNaN(startDate.getTime()) && now < startDate) {
-        return res.status(400).json({
-          message: 'Exam has not started yet. Starts: ' + startDate.toLocaleString()
-        });
-      }
-    }
-    if (exam.settings.endDate) {
-      const endDate = new Date(exam.settings.endDate);
-      if (!isNaN(endDate.getTime()) && now > endDate) {
-        return res.status(400).json({
-          message: 'Exam has ended on: ' + endDate.toLocaleString()
-        });
-      }
-    }
-
-    res.json({
-      message: 'Exam found',
-      exam: {
-        _id: exam._id,
-        title: exam.title,
-        description: exam.description,
-        subject: exam.subject,
-        creator: exam.creator,
-        settings: {
-          duration: exam.settings.duration,
-          passingMarks: exam.settings.passingMarks,
-          totalMarks: exam.settings.totalMarks
-        },
-        questions: exam.questions
-      }
-    });
-  } catch (error) {
-    res.status(500).json({ message: 'Error loading exam' });
   }
 });
 
@@ -506,21 +437,42 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
 // GET EXAM TO TAKE
 router.get('/:id/take', auth, async (req, res) => {
   try {
-    const exam = await getExamForTaking(req.params.id);
+    const exam = await Exam.findById(req.params.id)
+      .populate({
+        path: 'questions.question',
+        select: '-correctAnswer -explanation'
+      });
 
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
     }
 
+    if (!(await requireTeacherExamAccess(req, res, exam))) return;
+
     // Paid papers: no entry payment → locked.
     if (!(await requireEntryPayment(req, res, exam))) return;
 
-    let questions = [...exam.questions];
-    if (exam.settings.shuffleQuestions) {
+    const examObj = exam.toObject();
+    let questions = [...(examObj.questions || [])];
+    if (examObj.settings?.shuffleQuestions) {
       questions = questions.sort(() => Math.random() - 0.5);
     }
 
-    res.json({ ...exam.toObject(), questions });
+    // Never leak answer keys to a student taking an exam: strip correct
+    // answers, explanations AND the option-correctness flags.
+    questions = questions.map(ref => {
+      if (ref.question && typeof ref.question === 'object') {
+        ref.question.options = (ref.question.options || []).map(option => ({
+          _id: option._id,
+          text: option.text
+        }));
+        delete ref.question.correctAnswer;
+        delete ref.question.explanation;
+      }
+      return ref;
+    });
+
+    res.json({ ...examObj, questions });
   } catch (error) {
     res.status(500).json({ message: 'Error fetching exam' });
   }
@@ -621,8 +573,14 @@ router.put('/:id', auth, authorize('teacher', 'admin'), async (req, res) => {
       if (settings.duration !== undefined) exam.settings.duration = settings.duration;
       if (settings.passingMarks !== undefined) exam.settings.passingMarks = settings.passingMarks;
       if (settings.shuffleQuestions !== undefined) exam.settings.shuffleQuestions = settings.shuffleQuestions;
+      if (settings.shuffleOptions !== undefined) exam.settings.shuffleOptions = settings.shuffleOptions;
       if (settings.showResults !== undefined) exam.settings.showResults = settings.showResults;
+      if (settings.allowReview !== undefined) exam.settings.allowReview = settings.allowReview;
       if (settings.maxAttempts !== undefined) exam.settings.maxAttempts = settings.maxAttempts;
+      if (settings.safeMode !== undefined) exam.settings.safeMode = settings.safeMode;
+      if (settings.maxViolations !== undefined) {
+        exam.settings.maxViolations = Math.max(1, Number(settings.maxViolations) || 3);
+      }
       if (settings.startDate !== undefined) exam.settings.startDate = settings.startDate;
       if (settings.endDate !== undefined) exam.settings.endDate = settings.endDate;
       if (settings.isPublished !== undefined) exam.settings.isPublished = settings.isPublished;
