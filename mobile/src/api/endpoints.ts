@@ -193,6 +193,12 @@ export const adminApi = {
       body: { role },
     }),
 
+  changeSubscription: (id: string, isPaid: boolean) =>
+    request<{ message: string; user: User }>(`/api/admin/users/${id}/subscription`, {
+      method: 'PATCH',
+      body: { isPaid },
+    }),
+
   removeUser: (id: string) =>
     request<{ message: string }>(`/api/admin/users/${id}`, { method: 'DELETE' }),
 

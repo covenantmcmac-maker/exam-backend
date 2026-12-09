@@ -24,6 +24,7 @@ const student = {
   name: 'Sam Student',
   email: 'student@example.com',
   role: 'student',
+  isPaid: false,
 };
 
 const question = {
@@ -249,6 +250,12 @@ const server = http.createServer((req, res) => {
 
       case 'GET /api/admin/users':
         return send(res, 200, { users: [teacher, student], total: 2, pages: 1 });
+
+      case 'PATCH /api/admin/users/u_student/subscription':
+        return send(res, 200, {
+          message: `User marked as ${body.isPaid ? 'paid' : 'free'}`,
+          user: { ...student, isPaid: body.isPaid },
+        });
 
       case 'GET /__calls':
         return send(res, 200, calls);
