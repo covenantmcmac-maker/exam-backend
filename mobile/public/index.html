@@ -29,6 +29,29 @@
     <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
     <meta name="mobile-web-app-capable" content="yes" />
 
+    <!--
+      Netlify injects a "Powered by Netlify" badge on public Free-plan projects
+      created on/after 19 Aug 2026. It is NOT part of this app: Netlify adds a
+      fixed, near-max-z-index iframe (#nl-badge-frame) at the bottom-right of
+      the page at its edge, so it lands ON TOP of our buttons and swallows the
+      tap — students hit it instead of "Back to home" or the Profile tab.
+
+      Netlify sizes that frame with inline styles that do NOT use !important,
+      which is why a single rule here wins. The frame's *contents* are in an
+      isolated browsing context, but the <iframe> element itself lives in this
+      document, so we can still lay it out.
+
+      Belt-and-braces: if a future Netlify change keeps the element on screen,
+      pointer-events:none still lets every tap fall through to the button
+      underneath instead of opening Netlify's promo card.
+    -->
+    <style id="netlify-badge-guard">
+      #nl-badge-frame {
+        display: none !important;
+        pointer-events: none !important;
+      }
+    </style>
+
     <!-- The `react-native-web` recommended style reset -->
     <style id="expo-reset">
       html,
