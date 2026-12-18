@@ -4,9 +4,79 @@ const Exam = require('../models/Exam');
 const ExamAttempt = require('../models/ExamAttempt');
 const Question = require('../models/Question');
 const Payment = require('../models/Payment');
+const School = require('../models/School');
 const { auth, authorize } = require('../middleware/auth');
 const { DEFAULT_PASSWORD, setUserPassword } = require('../services/account-security');
 const { getPlatformConfig, sanitizePlatformConfig, updatePlatformConfig } = require('../services/platform-config');
+
+// ========================
+// SCHOOL MANAGEMENT
+// ========================
+router.get('/schools', auth, authorize('admin'), async (req, res) => {
+  try {
+    const schools = await School.find().sort({ name: 1 });
+    res.json({ schools });
+  } catch (error) {
+    res.status(500).json({ message: 'Error fetching schools' });
+  }
+});
+
+router.post('/schools', auth, authorize('admin'), async (req, res) => {
+  try {
+    const name = (req.body.name || '').toString().trim();
+    if (!name) return res.status(400).json({ message: 'School name is required' });
+
+    const school = await School.create({ name, normalizedName: name.toLowerCase() });
+    res.status(201).json({ message: 'School added', school });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: 'A school with that name already exists' });
+    }
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: error.message });
+    }
+    res.status(500).json({ message: 'Error adding school' });
+  }
+});
+
+router.patch('/schools/:id', auth, authorize('admin'), async (req, res) => {
+  try {
+    const update = {};
+    if (req.body.name !== undefined) {
+      if (typeof req.body.name !== 'string') {
+        return res.status(400).json({ message: 'School name must be text' });
+      }
+      const name = req.body.name.trim();
+      if (!name) return res.status(400).json({ message: 'School name is required' });
+      update.name = name;
+      update.normalizedName = name.toLowerCase();
+    }
+    if (req.body.isActive !== undefined) {
+      if (typeof req.body.isActive !== 'boolean') {
+        return res.status(400).json({ message: 'isActive must be a boolean' });
+      }
+      update.isActive = req.body.isActive;
+    }
+    if (Object.keys(update).length === 0) {
+      return res.status(400).json({ message: 'Provide a school name or active status' });
+    }
+
+    const school = await School.findByIdAndUpdate(req.params.id, update, {
+      new: true,
+      runValidators: true,
+    });
+    if (!school) return res.status(404).json({ message: 'School not found' });
+    res.json({ message: 'School updated', school });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({ message: 'A school with that name already exists' });
+    }
+    if (error.name === 'ValidationError') {
+      return res.status(400).json({ message: error.message });
+    }
+    res.status(500).json({ message: 'Error updating school' });
+  }
+});
 
 // ========================
 // GET DASHBOARD STATS

@@ -35,6 +35,13 @@ async function main() {
       PORT: String(PORT),
       NODE_ENV: 'test',
       PAYSTACK_SECRET_KEY: '',
+      STUB_SEED_SCHOOL: 'true',
+      STUB_ADMIN_EMAIL: 'admin@x.com',
+      STUB_ADMIN_NAME: 'Boss',
+      STUB_ADMIN_PASSWORD: 'secret1',
+      STUB_INCOMPLETE_STUDENT_EMAIL: 'profile-legacy@x.com',
+      STUB_INCOMPLETE_STUDENT_NAME: 'Legacy Profile',
+      STUB_INCOMPLETE_STUDENT_PASSWORD: 'secret1',
     },
     stdio: 'inherit',
   });
@@ -89,41 +96,78 @@ async function main() {
 
   try {
     console.log('\nSetup');
-    const admin = await req('POST', '/api/auth/register', {
-      body: { name: 'Boss', email: 'admin@x.com', password: 'secret1', role: 'admin' },
+    const admin = await req('POST', '/api/auth/login', {
+      body: { email: 'admin@x.com', password: 'secret1' },
     });
+    const publicSchools = await req('GET', '/api/schools');
+    const schoolId = publicSchools.body.schools?.[0]?._id;
     const teacher = await req('POST', '/api/auth/register', {
-      body: { name: 'Ms Ada', email: 'ada@x.com', password: 'secret1', role: 'teacher' },
+      body: { name: 'Ms Ada', email: 'ada@x.com', password: 'secret1', role: 'teacher', schoolId },
     });
     const studentExisting = await req('POST', '/api/auth/register', {
-      body: { name: 'Legacy Student', email: 'legacy@x.com', password: 'secret1', role: 'student' },
+      body: {
+        name: 'Legacy Student', email: 'legacy@x.com', password: 'secret1', role: 'student',
+        schoolId, matricNumber: 'LEGACY-001',
+      },
     });
     const studentPaid = await req('POST', '/api/auth/register', {
-      body: { name: 'Sam', email: 'sam@x.com', password: 'secret1', role: 'student' },
+      body: { name: 'Sam', email: 'sam@x.com', password: 'secret1', role: 'student', schoolId, matricNumber: 'SAM-001' },
     });
 
-    check('admin registered', admin.status === 201 && admin.body.user?.role === 'admin');
-    check('teacher registered', teacher.status === 201 && teacher.body.user?.role === 'teacher');
-    check('legacy student registered', studentExisting.status === 201 && studentExisting.body.user?.role === 'student');
-    check('paying student registered before fee activation', studentPaid.status === 201);
+    check('admin authenticates and is profile-complete without a school', admin.status === 200 && admin.body.user?.role === 'admin' && admin.body.user.profileComplete === true);
+    check('public registration exposes the active school', publicSchools.status === 200 && !!schoolId);
+    check('teacher registers with a school', teacher.status === 201 && teacher.body.user?.role === 'teacher');
+    check('student registers with school and matric number', studentExisting.status === 201 && studentExisting.body.user?.matricNumber === 'LEGACY-001');
+    check('paying student registers before fee activation', studentPaid.status === 201);
 
     const adminTok = admin.body.token;
     const teacherTok = teacher.body.token;
 
+    const incompleteLogin = await req('POST', '/api/auth/login', {
+      body: { email: 'profile-legacy@x.com', password: 'secret1' },
+    });
+    const incompleteToken = incompleteLogin.body.token;
+    const incompleteMe = await req('GET', '/api/auth/me', { token: incompleteToken });
+    const incompleteProtected = await req('GET', '/api/attempts/my-attempts', { token: incompleteToken });
+    check('existing incomplete student can sign in for profile completion', incompleteLogin.status === 200 && incompleteLogin.body.user.profileComplete === false);
+    check('GET /me allows an incomplete account to read its status', incompleteMe.status === 200 && incompleteMe.body.user.profileComplete === false);
+    check('incomplete profile is blocked from normal protected APIs', incompleteProtected.status === 403 && incompleteProtected.body.code === 'PROFILE_COMPLETION_REQUIRED');
+
+    const completedProfile = await req('PATCH', '/api/auth/complete-profile', {
+      token: incompleteToken,
+      body: { schoolId, matricNumber: 'RETURNING-001' },
+    });
+    const profileProtected = await req('GET', '/api/attempts/my-attempts', { token: incompleteToken });
+    check('profile completion updates the same account with school and matric number', completedProfile.status === 200 && completedProfile.body.user.id === incompleteLogin.body.user.id && completedProfile.body.user.profileComplete === true && completedProfile.body.user.matricNumber === 'RETURNING-001');
+    check('completed account can use protected APIs', profileProtected.status === 200 && Array.isArray(profileProtected.body));
+
+    const schoolsAdmin = await req('GET', '/api/admin/schools', { token: adminTok });
+    const createdSchool = await req('POST', '/api/admin/schools', {
+      token: adminTok,
+      body: { name: 'Inactive Test College' },
+    });
+    const deactivatedSchool = await req('PATCH', `/api/admin/schools/${createdSchool.body.school?._id}`, {
+      token: adminTok,
+      body: { isActive: false },
+    });
+    const activeSchools = await req('GET', '/api/schools');
+    check('admin can list, add, and deactivate schools', schoolsAdmin.status === 200 && createdSchool.status === 201 && deactivatedSchool.status === 200 && deactivatedSchool.body.school.isActive === false);
+    check('inactive schools are excluded from public registration choices', !activeSchools.body.schools.some((school) => school._id === createdSchool.body.school?._id));
+
     console.log('\nAdmin user directory pagination, search, sort + deletion');
-    const usersPage1 = await req('GET', '/api/admin/users?page=1&limit=2&sort=name_asc', { token: adminTok });
-    const usersPage2 = await req('GET', '/api/admin/users?page=2&limit=2&sort=name_asc', { token: adminTok });
+    const usersPage1 = await req('GET', '/api/admin/users?page=1&limit=3&sort=name_asc', { token: adminTok });
+    const usersPage2 = await req('GET', '/api/admin/users?page=2&limit=3&sort=name_asc', { token: adminTok });
     check(
-      'admin users returns deliberate two-user pages with total metadata',
-      usersPage1.status === 200 && usersPage1.body.users.length === 2 &&
-        usersPage1.body.total === 4 && usersPage1.body.pages === 2 &&
+      'admin users returns deliberate pages with total metadata',
+      usersPage1.status === 200 && usersPage1.body.users.length === 3 &&
+        usersPage1.body.total === 5 && usersPage1.body.pages === 2 &&
         usersPage2.body.users.length === 2,
       JSON.stringify({ page1: usersPage1.body, page2: usersPage2.body })
     );
     check(
       'A-Z sorting is global across pages',
       [...usersPage1.body.users, ...usersPage2.body.users].map((u) => u.name).join('|') ===
-        'Boss|Legacy Student|Ms Ada|Sam',
+        'Boss|Legacy Profile|Legacy Student|Ms Ada|Sam',
       JSON.stringify([...usersPage1.body.users, ...usersPage2.body.users].map((u) => u.name))
     );
 
@@ -225,7 +269,7 @@ async function main() {
     const legacyTok = legacyLogin.body.token;
 
     const newStudent = await req('POST', '/api/auth/register', {
-      body: { name: 'Fresh', email: 'fresh@x.com', password: 'secret1', role: 'student' },
+      body: { name: 'Fresh', email: 'fresh@x.com', password: 'secret1', role: 'student', schoolId, matricNumber: 'FRESH-001' },
     });
     check('new student registration returns 402 when fee is active', newStudent.status === 402 && newStudent.body.purpose === 'registration' && !!newStudent.body.paymentToken, JSON.stringify(newStudent.body));
 
@@ -369,7 +413,7 @@ async function main() {
     check('change-password clears mustChangePassword on /me', meAfterChange.status === 200 && meAfterChange.body.user.mustChangePassword === false, JSON.stringify(meAfterChange.body));
 
     const bulkReset = await req('POST', '/api/admin/users/reset-passwords', { token: adminTok, body: { confirm: true } });
-    check('bulk reset returns student count only', bulkReset.status === 200 && bulkReset.body.resetCount === 3, JSON.stringify(bulkReset.body));
+    check('bulk reset covers all students, including the completed legacy profile', bulkReset.status === 200 && bulkReset.body.resetCount === 4, JSON.stringify(bulkReset.body));
 
     const legacyAfterBulk = await req('POST', '/api/auth/login', { body: { email: 'legacy@x.com', password: '123456' } });
     check('bulk-reset legacy student logs in with 123456 and mustChangePassword', legacyAfterBulk.status === 200 && legacyAfterBulk.body.user.mustChangePassword === true, JSON.stringify(legacyAfterBulk.body));

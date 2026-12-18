@@ -118,12 +118,22 @@ export interface AdminPaymentsResult {
 
 export type AccessType = 'paid' | 'free';
 
+export interface School {
+  _id: string;
+  name: string;
+  isActive?: boolean;
+  createdAt?: string;
+}
+
 export interface User {
   id?: string;
   _id?: string;
   name: string;
   email: string;
   role: Role;
+  school?: School | string;
+  matricNumber?: string;
+  profileComplete?: boolean;
   /**
    * 'paid' (default) or 'free' when an admin waived this student's one-time
    * registration fee. Free access does NOT cover exam entry or answer review.

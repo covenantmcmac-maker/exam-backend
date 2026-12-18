@@ -155,7 +155,7 @@ try {
   const clientMod = path.join(jsRoot, 'src/api/client.js');
   const endpointsMod = path.join(jsRoot, 'src/api/endpoints.js');
   const { getToken, clearSession, ApiError } = await import(clientMod);
-  const { authApi, examsApi, attemptsApi, questionsApi, adminApi, paymentsApi, configApi } =
+  const { authApi, schoolsApi, examsApi, attemptsApi, questionsApi, adminApi, paymentsApi, configApi } =
     await import(endpointsMod);
 
   console.log('\nConfig');
@@ -174,13 +174,21 @@ try {
       cfg.studentRegistrationFeeActive === true &&
       cfg.applyRegistrationFeeToExistingStudents === true
   );
+  const publicSchools = await schoolsApi.list();
+  check(
+    'public registration endpoint lists active schools',
+    publicSchools.schools.length === 1 && publicSchools.schools[0].name === 'MAC Multimedia College'
+  );
 
   console.log('\nAuth');
   const teacherLogin = await authApi.login('teacher@example.com', 'secret');
   check('teacher login returns token + user', !!teacherLogin.token && teacherLogin.user.role === 'teacher');
 
   const adminLogin = await authApi.login('admin@example.com', 'secret');
-  check('admin login is never charged', !!adminLogin.token && adminLogin.user.role === 'admin');
+  check(
+    'admin login is never charged or sent to profile completion',
+    !!adminLogin.token && adminLogin.user.role === 'admin' && adminLogin.user.profileComplete === true
+  );
 
   const { setToken } = await import(clientMod);
   await setToken(teacherLogin.token);
@@ -264,12 +272,28 @@ try {
   const studentLogin = await authApi.login('student@example.com', 'secret');
   check('student can log in after registration payment', !!studentLogin.token && studentLogin.user.role === 'student');
 
-  const teacherRegister = await authApi.register('Teacher Two', 'teach2@example.com', 'pw1234', 'teacher');
+  const matricLogin = await authApi.login('MAC/2026/001', 'secret');
+  check('student can log in with a matric number', matricLogin.user._id === 'u_student');
+
+  const teacherRegister = await authApi.register({
+    name: 'Teacher Two',
+    email: 'teach2@example.com',
+    password: 'pw1234',
+    role: 'teacher',
+    schoolId: 's1',
+  });
   check('teacher self-register is never charged', teacherRegister.user.role === 'teacher' && !!teacherRegister.token);
 
   let studentRegisterBlocked = false;
   try {
-    await authApi.register('New Student', 'newstudent@example.com', 'pw1234', 'student');
+    await authApi.register({
+      name: 'New Student',
+      email: 'newstudent@example.com',
+      password: 'pw1234',
+      role: 'student',
+      schoolId: 's1',
+      matricNumber: 'MAC/2026/250',
+    });
   } catch (e) {
     studentRegisterBlocked = e instanceof ApiError && e.status === 402 && e.data?.purpose === 'registration';
   }
@@ -435,6 +459,32 @@ try {
     adminConfigSaved.config.studentRegistrationFee === 0 &&
       adminConfigSaved.config.applyRegistrationFeeToExistingStudents === false
   );
+
+  const adminSchools = await adminApi.schools();
+  check('admin can list all schools', adminSchools.schools.length === 1);
+  const createdSchool = await adminApi.createSchool('Test University');
+  check('admin can add a school', createdSchool.school._id === 's2');
+  const deactivatedSchool = await adminApi.updateSchool('s2', { isActive: false });
+  check('admin can deactivate a school', deactivatedSchool.school.isActive === false);
+
+  const legacyLogin = await authApi.login('existing@example.com', 'secret');
+  check(
+    'existing incomplete account can sign in and report completion status',
+    legacyLogin.user.profileComplete === false
+  );
+  await setToken(legacyLogin.token);
+  const legacyMe = await authApi.me();
+  check('GET /me keeps incomplete accounts available for completion', legacyMe.user.profileComplete === false);
+  const completedProfile = await authApi.completeProfile({
+    schoolId: 's1',
+    matricNumber: 'MAC/2020/777',
+  });
+  check(
+    'existing profile is updated in place with school and matric number',
+    completedProfile.user.profileComplete === true &&
+      completedProfile.user.matricNumber === 'MAC/2020/777'
+  );
+  await setToken(adminLogin.token);
 
   const adminPayments = await adminApi.payments();
   check(

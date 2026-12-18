@@ -15,6 +15,7 @@ import { Loading } from '../components/ui';
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
 import MustChangePasswordScreen from '../screens/auth/MustChangePasswordScreen';
+import CompleteProfileScreen from '../screens/auth/CompleteProfileScreen';
 
 import StudentHomeScreen from '../screens/student/StudentHomeScreen';
 import PastExamPapersScreen from '../screens/student/PastQuestionsScreen';
@@ -211,6 +212,12 @@ export default function RootNavigator() {
       >
         {!user ? (
           <RootStack.Screen name="Auth" component={AuthFlow} options={{ headerShown: false }} />
+        ) : user.profileComplete === false ? (
+          <RootStack.Screen
+            name="CompleteProfile"
+            component={CompleteProfileScreen}
+            options={{ headerShown: false, gestureEnabled: false }}
+          />
         ) : user.mustChangePassword ? (
           <RootStack.Screen
             name="MustChangePassword"

@@ -24,6 +24,7 @@ export type RootStackParamList = {
   StudentTabs: NavigatorScreenParams<StudentTabParamList>;
   TeacherTabs: NavigatorScreenParams<TeacherTabParamList>;
   MustChangePassword: undefined;
+  CompleteProfile: undefined;
   ExamTaking: { examId: string };
   ExamResult: {
     score?: number;

@@ -17,6 +17,7 @@ import type {
   PaymentStatusResult,
   Question,
   Role,
+  School,
   SecurityFlagResult,
   SubmitResult,
   User,
@@ -38,21 +39,34 @@ interface AuthResponse {
 }
 
 export const authApi = {
-  login: (email: string, password: string) =>
+  login: (identifier: string, password: string) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
-      body: { email, password },
+      body: { identifier, password },
       auth: false,
     }),
 
-  register: (name: string, email: string, password: string, role: Role = 'student') =>
+  register: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: Exclude<Role, 'admin'>;
+    schoolId: string;
+    matricNumber?: string;
+  }) =>
     request<AuthResponse>('/api/auth/register', {
       method: 'POST',
-      body: { name, email, password, role },
+      body: payload,
       auth: false,
     }),
 
   me: () => request<{ user: User }>('/api/auth/me'),
+
+  completeProfile: (payload: { schoolId?: string; matricNumber?: string }) =>
+    request<{ message: string; user: User }>('/api/auth/complete-profile', {
+      method: 'PATCH',
+      body: payload,
+    }),
 
   changePassword: (currentPassword: string, newPassword: string) =>
     request<{ message: string }>('/api/auth/change-password', {
@@ -66,6 +80,10 @@ export const authApi = {
       body: { name, email, examCode },
       auth: false,
     }),
+};
+
+export const schoolsApi = {
+  list: () => request<{ schools: School[] }>('/api/schools', { auth: false }),
 };
 
 /* ----------------------------------------------------------------- exams */
@@ -390,6 +408,20 @@ export interface AdminUsersParams {
 }
 
 export const adminApi = {
+  schools: () => request<{ schools: School[] }>('/api/admin/schools'),
+
+  createSchool: (name: string) =>
+    request<{ message: string; school: School }>('/api/admin/schools', {
+      method: 'POST',
+      body: { name },
+    }),
+
+  updateSchool: (id: string, payload: { name?: string; isActive?: boolean }) =>
+    request<{ message: string; school: School }>(`/api/admin/schools/${id}`, {
+      method: 'PATCH',
+      body: payload,
+    }),
+
   stats: () => request<AdminStats & { totalActiveQuestions?: number; totalPastQuestions?: number; pastByYear?: { _id: number; count: number }[]; pastBySubject?: { _id: string; count: number }[] }>('/api/admin/stats'),
 
   config: () => request<AdminPlatformConfig>('/api/admin/config'),

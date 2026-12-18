@@ -11,6 +11,8 @@ const { URL } = require('url');
 const PORT = parseInt(process.argv[2], 10) || 5099;
 const TOKEN = 'mock.jwt.token';
 const REGISTRATION_PAYMENT_TOKEN = 'registration-payment-token';
+const school = { _id: 's1', name: 'MAC Multimedia College', isActive: true };
+const schools = [school];
 
 const teacher = {
   id: 'u_teacher',
@@ -18,6 +20,7 @@ const teacher = {
   name: 'Ada Teacher',
   email: 'teacher@example.com',
   role: 'teacher',
+  profileComplete: false,
   mustChangePassword: false,
   createdAt: '2026-01-01T00:00:00.000Z',
 };
@@ -27,6 +30,7 @@ const admin = {
   name: 'Admin User',
   email: 'admin@example.com',
   role: 'admin',
+  profileComplete: true,
   mustChangePassword: false,
   createdAt: '2026-02-01T00:00:00.000Z',
 };
@@ -36,6 +40,9 @@ const student = {
   name: 'Sam Student',
   email: 'student@example.com',
   role: 'student',
+  school,
+  matricNumber: 'MAC/2026/001',
+  profileComplete: true,
   accessType: 'paid',
   isPaid: true,
   mustChangePassword: false,
@@ -47,6 +54,7 @@ const existingStudent = {
   name: 'Existing Student',
   email: 'existing@example.com',
   role: 'student',
+  profileComplete: false,
   mustChangePassword: false,
   createdAt: '2026-04-01T00:00:00.000Z',
 };
@@ -58,12 +66,19 @@ const credentials = new Map([
   [student.email, 'secret'],
   [existingStudent.email, 'secret'],
 ]);
+let currentUser = student;
 
+const feeOverride = process.env.MOCK_REGISTRATION_FEE;
+const existingStudentFeeOverride = process.env.MOCK_APPLY_EXISTING_STUDENT_FEE;
 let registrationConfig = {
-  studentRegistrationFee: 1200,
-  applyRegistrationFeeToExistingStudents: true,
+  studentRegistrationFee: feeOverride === undefined ? 1200 : Math.max(0, Number(feeOverride) || 0),
+  applyRegistrationFeeToExistingStudents:
+    existingStudentFeeOverride === undefined ? true : existingStudentFeeOverride === 'true',
   studentRegistrationFeeActivatedAt: new Date('2026-08-01T00:00:00Z').toISOString(),
 };
+// The API smoke suite uses the default paid-registration configuration. The
+// browser E2E suite can set its own value to exercise profile registration
+// without mixing payment UI into that separate journey.
 const registrationPaidUsers = new Set();
 const payments = new Map();
 const calls = [];
@@ -170,13 +185,19 @@ function send(res, status, payload) {
   res.end(body);
 }
 
-function userByEmail(email) {
-  return users.find((u) => u.email === String(email || '').toLowerCase()) || null;
+function userByIdentifier(identifier) {
+  const normalized = String(identifier || '').trim();
+  if (!normalized) return null;
+  if (normalized.includes('@')) {
+    return users.find((u) => u.email === normalized.toLowerCase()) || null;
+  }
+  const matricNumber = normalized.toUpperCase();
+  return users.find((u) => u.matricNumber === matricNumber) || null;
 }
 
 function currentAuthUser(req) {
   if (!(req.headers.authorization || '').startsWith('Bearer ')) return null;
-  return student;
+  return currentUser;
 }
 
 function canLoginWithoutRegistration(user) {
@@ -330,6 +351,7 @@ const server = http.createServer((req, res) => {
 
     const needsAuth = new Set([
       'GET /api/auth/me',
+      'PATCH /api/auth/complete-profile',
       'PATCH /api/auth/change-password',
       'GET /api/exams/my-exams',
       'POST /api/exams/join',
@@ -344,6 +366,8 @@ const server = http.createServer((req, res) => {
       'GET /api/questions/past-questions/stats',
       'GET /api/questions/past-questions/practice/generate',
       'GET /api/admin/stats',
+      'GET /api/admin/schools',
+      'POST /api/admin/schools',
       'GET /api/admin/config',
       'PATCH /api/admin/config',
       'GET /api/admin/past-questions',
@@ -358,22 +382,38 @@ const server = http.createServer((req, res) => {
       'GET /api/payments/my-payments',
     ]);
 
-    if (needsAuth.has(key) && !authed && !(key === 'POST /api/payments/initiate' && body.purpose === 'registration')) {
+    const schoolPatchMatch = key.match(/^PATCH \/api\/admin\/schools\/([^/]+)$/);
+    if ((needsAuth.has(key) || schoolPatchMatch) && !authed && !(key === 'POST /api/payments/initiate' && body.purpose === 'registration')) {
       return send(res, 401, { message: 'No token, access denied' });
+    }
+
+    if (schoolPatchMatch) {
+      const target = schools.find((item) => item._id === schoolPatchMatch[1]);
+      if (!target) return send(res, 404, { message: 'School not found' });
+      if (body.name !== undefined) target.name = String(body.name).trim();
+      if (body.isActive !== undefined) target.isActive = Boolean(body.isActive);
+      return send(res, 200, { message: 'School updated', school: target });
     }
 
     switch (key) {
       case 'GET /':
         return send(res, 200, { message: 'Exam Platform API is running!' });
 
+      case 'GET /api/schools':
+        return send(res, 200, { schools: schools.filter((item) => item.isActive) });
+
       case 'POST /api/auth/login': {
-        const user = userByEmail(body.email);
-        if (!user || credentials.get(user.email) !== body.password) {
-          return send(res, 401, { message: 'Invalid email or password' });
+        const identifier = body.identifier || body.email;
+        const user = userByIdentifier(identifier);
+        const credential = credentials.get(String(identifier || '').trim().toLowerCase())
+          ?? (user && credentials.get(user.email));
+        if (!user || credential !== body.password) {
+          return send(res, 401, { message: 'Invalid email or matric number or password' });
         }
         if (!canLoginWithoutRegistration(user)) {
           return send(res, 402, registrationRequiredPayload('Complete the one-time registration payment before you sign in.'));
         }
+        currentUser = user;
         return send(res, 200, {
           message: 'Login successful',
           token: TOKEN,
@@ -389,6 +429,9 @@ const server = http.createServer((req, res) => {
           name: body.name,
           email: String(body.email || '').toLowerCase(),
           role,
+          school: schools.find((item) => item._id === body.schoolId) || school,
+          ...(body.matricNumber ? { matricNumber: String(body.matricNumber).trim().toUpperCase() } : {}),
+          profileComplete: true,
           mustChangePassword: false,
         };
         credentials.set(created.email, body.password);
@@ -397,6 +440,7 @@ const server = http.createServer((req, res) => {
             ...registrationRequiredPayload('Account created. Complete the one-time registration payment before you sign in.'),
           });
         }
+        currentUser = created;
         return send(res, 201, {
           message: 'Account created successfully',
           token: TOKEN,
@@ -406,6 +450,30 @@ const server = http.createServer((req, res) => {
 
       case 'GET /api/auth/me':
         return send(res, 200, { user: currentAuthUser(req) || student });
+
+      case 'PATCH /api/auth/complete-profile': {
+        const current = currentAuthUser(req) || student;
+        const selectedSchool = schools.find((item) => item._id === body.schoolId && item.isActive);
+        if (!selectedSchool) {
+          return send(res, 400, { message: 'Please select an active school' });
+        }
+        const updated = {
+          ...current,
+          school: selectedSchool,
+          ...(body.matricNumber
+            ? { matricNumber: String(body.matricNumber).trim().toUpperCase() }
+            : {}),
+          profileComplete: true,
+        };
+        const userIndex = users.findIndex((item) => item._id === current._id);
+        if (userIndex >= 0) {
+          Object.assign(users[userIndex], updated);
+          currentUser = users[userIndex];
+        } else {
+          currentUser = updated;
+        }
+        return send(res, 200, { message: 'Profile completed', user: currentUser });
+      }
 
       case 'PATCH /api/auth/change-password': {
         if (body.currentPassword === 'wrong') {
@@ -776,6 +844,19 @@ const server = http.createServer((req, res) => {
             currency: 'NGN',
           },
         });
+
+      case 'GET /api/admin/schools':
+        return send(res, 200, { schools });
+
+      case 'POST /api/admin/schools': {
+        const createdSchool = {
+          _id: `s${schools.length + 1}`,
+          name: String(body.name || '').trim(),
+          isActive: true,
+        };
+        schools.push(createdSchool);
+        return send(res, 201, { message: 'School added', school: createdSchool });
+      }
 
       case 'GET /api/admin/config':
         return send(res, 200, registrationConfig);

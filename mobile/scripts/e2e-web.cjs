@@ -203,6 +203,157 @@ async function studentJourney() {
   app.close();
 }
 
+async function registrationJourney() {
+  journey('Registration: school selection + student matric number');
+  const app = createApp();
+  await app.waitForText(/Sign in to continue/);
+
+  app.click("Don't have an account? Register");
+  step('registration form opened', await app.waitForText(/Create your account/));
+  step('matric field shown for students', await app.waitForText(/Matric number/));
+  step('active school options loaded', await app.waitForText(/Choose your school/));
+
+  const fields = app.inputs();
+  const nameIndex = fields.findIndex((input) => /Jane Doe/.test(input.placeholder || ''));
+  const registrationFields = fields.slice(nameIndex);
+  app.setInput(registrationFields[0], 'Test Student');
+  app.setInput(
+    registrationFields.find((input) => /you@example\.com/.test(input.placeholder || '')),
+    'test-student@example.com'
+  );
+  app.setInput(
+    registrationFields.find((input) => /MAC\/2026\/001/.test(input.placeholder || '')),
+    'MAC/2026/900'
+  );
+  app.setInput(
+    registrationFields.find((input) => /At least 6 characters/.test(input.placeholder || '')),
+    'secret123'
+  );
+  app.setInput(
+    registrationFields.find((input) => /Re-enter your password/.test(input.placeholder || '')),
+    'secret123'
+  );
+
+  app.click('Choose your school');
+  step('school picker opened', await app.waitFor(() => /Select your school/.test(app.text())));
+  app.click('MAC Multimedia College');
+  step('school selected', await app.waitForText(/MAC Multimedia College/));
+  app.click('Create account');
+  step('registration completes and signs in', await app.waitForText(/Hi, Test/));
+
+  const calls = await serverCalls();
+  const registrationCall = calls.find((call) => call.key === 'POST /api/auth/register');
+  step(
+    'registration submitted school and matric number',
+    registrationCall?.body?.schoolId === 's1' && registrationCall?.body?.matricNumber === 'MAC/2026/900'
+  );
+  step('no runtime errors', app.errors.length === 0, app.errors.slice(0, 2).join(' | '));
+  app.close();
+}
+
+async function existingAccountJourney() {
+  journey('Existing account: complete required registration details');
+  const app = createApp();
+  await app.waitForText(/Sign in to continue/);
+
+  const loginFields = app.inputs();
+  app.setInput(loginFields[0], 'existing@example.com');
+  app.setInput(loginFields[1], 'secret');
+  app.click('Log in');
+  step('existing user is prompted to complete the account', await app.waitForText(/Complete your account/));
+  step('existing account identity is shown', await app.waitForText(/Existing Student/));
+  step('school and matric details are requested', await app.waitForText(/Matric number/));
+
+  const matricInput = app.inputs().find((input) => /MAC\/2026\/001/.test(input.placeholder || ''));
+  app.setInput(matricInput, 'MAC/2020/777');
+  app.click('Choose your school');
+  step('completion school picker opened', await app.waitFor(() => /Select your school/.test(app.text())));
+  app.click('MAC Multimedia College');
+  step(
+    'completion school selected',
+    await app.waitFor(() => /SchoolMAC Multimedia College/.test(app.rootText()))
+  );
+  app.click('Save and continue');
+  const continuationOk = await app.waitForText(/Hi, Existing/);
+  step('same account continues after completion', continuationOk);
+
+  const calls = await serverCalls();
+  const completionCall = calls.find((call) => call.key === 'PATCH /api/auth/complete-profile');
+  step(
+    'existing account was updated in place',
+    completionCall?.body?.schoolId === 's1' && completionCall?.body?.matricNumber === 'MAC/2020/777' &&
+      !calls.some((call) => call.key === 'POST /api/auth/register' && call.body.email === 'legacy@example.com')
+  );
+  step('no runtime errors', app.errors.length === 0, app.errors.slice(0, 2).join(' | '));
+  app.close();
+}
+
+async function existingTeacherJourney() {
+  journey('Existing teacher: add missing school to the current account');
+  const app = createApp();
+  await app.waitForText(/Sign in to continue/);
+
+  const loginFields = app.inputs();
+  app.setInput(loginFields[0], 'teacher@example.com');
+  app.setInput(loginFields[1], 'secret');
+  app.click('Log in');
+  step('existing teacher is prompted to complete the account', await app.waitForText(/Complete your account/));
+  step('teacher identity is retained', await app.waitForText(/Ada Teacher/));
+  step('teacher is not asked for a matric number', !/Matric number/.test(app.rootText()));
+
+  app.click('Choose your school');
+  step('teacher school picker opened', await app.waitFor(() => /Select your school/.test(app.text())));
+  app.click('MAC Multimedia College');
+  step('teacher school selected', await app.waitFor(() => /SchoolMAC Multimedia College/.test(app.rootText())));
+  app.click('Save and continue');
+  step('teacher continues in the existing account', await app.waitForText(/Hi, Ada/));
+
+  const calls = await serverCalls();
+  const completionCall = calls.find(
+    (call) => call.key === 'PATCH /api/auth/complete-profile' && !call.body.matricNumber
+  );
+  step(
+    'teacher account updated with school only',
+    completionCall?.body?.schoolId === 's1' &&
+      !calls.some((call) => call.key === 'POST /api/auth/register' && call.body.email === 'teacher@example.com')
+  );
+  step('no runtime errors', app.errors.length === 0, app.errors.slice(0, 2).join(' | '));
+  app.close();
+}
+
+async function adminSchoolJourney() {
+  journey('Admin: manage schools');
+  const app = createApp();
+  await app.waitForText(/Sign in to continue/);
+
+  const loginFields = app.inputs();
+  app.setInput(loginFields[0], 'admin@example.com');
+  app.setInput(loginFields[1], 'secret');
+  app.click('Log in');
+  step('admin account signed in', await app.waitForText(/Hi, Admin/));
+  app.click('Profile');
+  step('admin profile loaded', await app.waitForText(/Admin User/));
+  app.click('Admin panel');
+  step('admin panel opened', await app.waitForText(/Overview/));
+  app.click('Schools');
+  step('schools tab opened', await app.waitForText(/Add a school/));
+
+  const schoolName = app.inputs().find((input) => /MAC Multimedia College/.test(input.placeholder || ''));
+  app.setInput(schoolName, 'Test University');
+  app.click('Add school');
+  step('admin can add a school', await app.waitForText(/Test University/));
+  app.click('Deactivate');
+  step('admin can deactivate a school', await app.waitForText(/INACTIVE/));
+
+  const calls = await serverCalls();
+  step(
+    'school management requests reached admin API',
+    calls.some((call) => call.key === 'POST /api/admin/schools' && call.body.name === 'Test University')
+  );
+  step('no runtime errors', app.errors.length === 0, app.errors.slice(0, 2).join(' | '));
+  app.close();
+}
+
 async function teacherJourney() {
   journey('Teacher: login → dashboard → exams → questions');
   const app = createApp();
@@ -262,36 +413,41 @@ async function teacherJourney() {
     await app.waitFor(() => !/Delete question\?/.test(app.dialogText()))
   );
 
+  app.click('Exams');
+  await app.waitForText(/My exams/);
+  app.click('Results');
+  const statsLoaded = await app.waitForText(/Submissions/);
+  step('exam submissions page loaded', statsLoaded);
+  const searchInput = app.inputs().find((input) => /Search students by name/.test(input.placeholder || ''));
+  step('student-name search field is visible', !!searchInput);
+  if (searchInput) {
+    app.setInput(searchInput, 'no matching student');
+    step('search reports no matching students', await app.waitForText(/No students found/));
+    app.setInput(searchInput, 'sam');
+    step('search matches student names case-insensitively', await app.waitForText(/Sam Student/));
+  }
+
   step('no runtime errors', app.errors.length === 0, app.errors.slice(0, 2).join(' | '));
   app.close();
 }
 
 async function examJourney() {
-  journey('Guest: access code → exam → answer → submit → result');
+  journey('Student: access code → exam → answer → submit → result');
   const app = createApp();
   await app.waitForText(/Sign in to continue/);
 
-  app.click('Join an exam with a code');
-  step('guest join screen opened', await app.waitForText(/Join an exam/));
+  const loginFields = app.inputs();
+  app.setInput(loginFields[0], 'student@example.com');
+  app.setInput(loginFields[1], 'secret');
+  app.click('Log in');
+  step('student signed in before joining', await app.waitForText(/Enter exam code/));
 
-  const codeInput = app.inputs().find((i) => /A1B2C3D4/.test(i.placeholder || ''));
+  const codeInput = app.inputs().find((input) => /A1B2C3D4/.test(input.placeholder || ''));
   app.setInput(codeInput, 'ABCD1234');
-  app.click('Find exam');
-  const previewOk = await app.waitForText(/Sample Quiz/);
-
-  const preview = app.rootText();
-  step('exam preview fetched', previewOk);
-  step('preview shows duration and marks', /30 min/.test(preview) && /2 marks/.test(preview));
-
-  // The login screen stays mounted below, so anchor on the name field's index.
-  const ins = app.inputs();
-  const nameIdx = ins.findIndex((i) => /Jane Doe/.test(i.placeholder || ''));
-  app.setInput(ins[nameIdx], 'Guest Tester');
-  app.setInput(
-    ins.slice(nameIdx + 1).find((i) => /you@example/.test(i.placeholder || '')),
-    'guest@example.com'
-  );
-  app.click('Start exam');
+  app.click('Join exam');
+  const confirmOk = await app.waitForDialog(/Sample Quiz/);
+  step('exam details shown to signed-in student', confirmOk);
+  app.clickDialog('Start exam');
   const examOk = await app.waitForText(/What is 2 \+ 2/);
 
   const exam = app.rootText();
@@ -319,7 +475,8 @@ async function examJourney() {
   // Verify the server actually saw the whole chain.
   const calls = await serverCalls();
   const keys = calls.map((c) => c.key);
-  step('server saw guest-register', keys.includes('POST /api/auth/guest-register'));
+  step('server saw student login', keys.includes('POST /api/auth/login'));
+  step('server saw authenticated exam join', keys.includes('POST /api/exams/join'));
   step('server saw attempt start', keys.includes('POST /api/attempts/start'));
   step('server saw answer save', keys.includes('PATCH /api/attempts/a1/answer'));
   step('server saw submit', keys.includes('POST /api/attempts/a1/submit'));
@@ -344,6 +501,11 @@ async function examJourney() {
 
   const server = spawn('node', [path.join(__dirname, 'mock-server.js'), String(PORT)], {
     stdio: 'ignore',
+    env: {
+      ...process.env,
+      MOCK_REGISTRATION_FEE: '0',
+      MOCK_APPLY_EXISTING_STUDENT_FEE: 'false',
+    },
   });
 
   // Wait for the mock API.
@@ -363,6 +525,10 @@ async function examJourney() {
 
   try {
     await studentJourney();
+    await registrationJourney();
+    await existingAccountJourney();
+    await existingTeacherJourney();
+    await adminSchoolJourney();
     await teacherJourney();
     await examJourney();
   } catch (err) {
