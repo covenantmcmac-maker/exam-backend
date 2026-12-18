@@ -223,7 +223,11 @@ function makeModel(name, schemaDef) {
     }
 
     async save() {
-      // Hook into the schema's pre('save') middleware (User hashing).
+      // Run the synchronous/next-callback pre-validation hooks and the
+      // pre-save middleware (including User password hashing).
+      if (schemaDef._pre && schemaDef._pre.validate) {
+        await schemaDef._pre.validate.call(this, () => {});
+      }
       if (schemaDef._pre && schemaDef._pre.save) {
         await schemaDef._pre.save.call(this, () => {});
       }
@@ -321,7 +325,7 @@ function makeModel(name, schemaDef) {
 
     const id = doc[path];
     if (id == null) return doc;
-    const REF_TARGETS = { creator: 'User', student: 'User', exam: 'Exam', question: 'Question' };
+    const REF_TARGETS = { creator: 'User', student: 'User', exam: 'Exam', question: 'Question', school: 'School' };
     const targetName = REF_TARGETS[path];
     const Target = targetName ? models[targetName] : undefined;
     const found = Target ? coll(Target.modelName).find((d) => looseEq(d._id, id)) : undefined;
@@ -330,6 +334,17 @@ function makeModel(name, schemaDef) {
       if (nested) doc[path] = populateDoc(doc[path], nested);
     }
     return doc;
+  };
+
+  Model.prototype.populate = async function (path, select) {
+    const paths = Array.isArray(path) ? path : [path];
+    for (const entry of paths) {
+      const spec = typeof entry === 'string'
+        ? { path: entry, select }
+        : { ...entry, ...(select ? { select } : {}) };
+      populateDoc(this, spec);
+    }
+    return this;
   };
 
   const runQuery = (filter, { select, sort, skip, limit, populate } = {}) => {
@@ -378,6 +393,10 @@ function makeModel(name, schemaDef) {
 
   Model.modelName = name;
   Model.collection = coll(name);
+  Model.create = async (document) => {
+    if (Array.isArray(document)) return Promise.all(document.map((item) => new Model(item).save()));
+    return new Model(document).save();
+  };
 
   Model.find = (filter = {}, opts = {}) => {
     const state = { filter, select: null, sort: null, skip: 0, limit: null, populate: [] };
@@ -551,6 +570,11 @@ function applyUpdate(doc, update) {
 
 const models = {};
 
+function StubObjectId(value) {
+  return value;
+}
+StubObjectId.isValid = (value) => typeof value === 'string' && /^[a-f\d]{24}$/i.test(value);
+
 function Schema(def) {
   this.def = def;
   this.methods = {};
@@ -567,7 +591,7 @@ Schema.prototype.method = function (name, fn) {
 Schema.prototype.index = function () {
   return this; // index definitions are irrelevant to the in-memory stub
 };
-Schema.Types = { ObjectId: function ObjectId() {} };
+Schema.Types = { ObjectId: StubObjectId };
 
 const stub = {
   Schema,
@@ -582,7 +606,7 @@ const stub = {
   },
   connect: () => Promise.resolve(),
   disconnect: () => Promise.resolve(),
-  Types: { ObjectId: function ObjectId() {} },
+  Types: { ObjectId: StubObjectId },
   mongo: {},
   // server.js attaches an 'error' listener on the real connection object.
   connection: { readyState: 1, on: () => {}, once: () => {} },

@@ -10,15 +10,16 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Button, Card, ErrorNote, Field } from '../../components/ui';
+import SchoolPicker from '../../components/SchoolPicker';
 import { useAuth } from '../../context/AuthContext';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
-import type { AppConfig, Role } from '../../api/types';
+import type { AppConfig, Role, School } from '../../api/types';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { AuthStackParamList } from '../../navigation/types';
 import { ApiError } from '../../api/client';
-import { configApi } from '../../api/endpoints';
+import { configApi, schoolsApi } from '../../api/endpoints';
 import { useDialog } from '../../components/Dialog';
 import {
   clearPendingRegistrationPayment,
@@ -36,7 +37,7 @@ import {
 
 type Props = NativeStackScreenProps<AuthStackParamList, 'Register'>;
 
-const ROLES: { value: Role; label: string; hint: string }[] = [
+const ROLES: { value: Exclude<Role, 'admin'>; label: string; hint: string }[] = [
   { value: 'student', label: 'Student', hint: 'Take exams' },
   { value: 'teacher', label: 'Teacher', hint: 'Create exams' },
 ];
@@ -49,9 +50,14 @@ export default function RegisterScreen({ navigation }: Props) {
   const [config, setConfig] = useState<AppConfig | null>(null);
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
+  const [matricNumber, setMatricNumber] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
-  const [role, setRole] = useState<Role>('student');
+  const [role, setRole] = useState<Exclude<Role, 'admin'>>('student');
+  const [schools, setSchools] = useState<School[]>([]);
+  const [schoolId, setSchoolId] = useState('');
+  const [schoolsLoading, setSchoolsLoading] = useState(true);
+  const [schoolLoadError, setSchoolLoadError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [paymentToken, setPaymentToken] = useState<string | null>(null);
@@ -62,6 +68,26 @@ export default function RegisterScreen({ navigation }: Props) {
 
   useEffect(() => {
     void configApi.get().then(setConfig).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    let mounted = true;
+    schoolsApi
+      .list()
+      .then(({ schools: availableSchools }) => {
+        if (mounted) setSchools(availableSchools);
+      })
+      .catch((e: unknown) => {
+        if (mounted) {
+          setSchoolLoadError(e instanceof Error ? e.message : 'Could not load schools.');
+        }
+      })
+      .finally(() => {
+        if (mounted) setSchoolsLoading(false);
+      });
+    return () => {
+      mounted = false;
+    };
   }, []);
 
   useEffect(() => {
@@ -121,6 +147,14 @@ export default function RegisterScreen({ navigation }: Props) {
       setError('Please fill in all fields.');
       return;
     }
+    if (!schoolId) {
+      setError('Please select your school.');
+      return;
+    }
+    if (role === 'student' && !matricNumber.trim()) {
+      setError('Matric number is required for student accounts.');
+      return;
+    }
     if (password.length < 6) {
       setError('Password must be at least 6 characters.');
       return;
@@ -134,7 +168,14 @@ export default function RegisterScreen({ navigation }: Props) {
     setError(null);
     try {
       await clearPendingRegistrationPayment();
-      await register(name, email, password, role);
+      await register({
+        name,
+        email,
+        password,
+        role,
+        schoolId,
+        ...(role === 'student' ? { matricNumber } : {}),
+      });
     } catch (e) {
       if (e instanceof ApiError && e.status === 402 && e.data?.purpose === 'registration') {
         setPaymentToken(String(e.data.paymentToken || ''));
@@ -258,6 +299,31 @@ export default function RegisterScreen({ navigation }: Props) {
             textContentType="emailAddress"
           />
 
+          {role === 'student' && (
+            <Field
+              label="Matric number"
+              value={matricNumber}
+              onChangeText={setMatricNumber}
+              placeholder="e.g. MAC/2026/001"
+              autoCapitalize="characters"
+              autoCorrect={false}
+            />
+          )}
+
+          <SchoolPicker
+            schools={schools}
+            value={schoolId}
+            onChange={setSchoolId}
+            loading={schoolsLoading}
+          />
+          {schoolLoadError ? (
+            <Text style={styles.schoolHelp}>{schoolLoadError}</Text>
+          ) : schools.length === 0 && !schoolsLoading ? (
+            <Text style={styles.schoolHelp}>
+              No schools are available yet. Please contact an administrator.
+            </Text>
+          ) : null}
+
           <Text style={styles.label}>I am a</Text>
           <View style={styles.roleRow}>
             {ROLES.map((r) => {
@@ -296,7 +362,12 @@ export default function RegisterScreen({ navigation }: Props) {
             onSubmitEditing={onSubmit}
           />
 
-          <Button title="Create account" onPress={onSubmit} loading={busy} />
+          <Button
+            title="Create account"
+            onPress={onSubmit}
+            loading={busy}
+            disabled={schoolsLoading || schools.length === 0}
+          />
 
           {!!paymentToken && (
             <Card style={styles.noticeCard}>
@@ -352,6 +423,7 @@ const makeStyles = (colors: Colors) =>
       color: colors.textMuted,
       marginBottom: spacing.sm,
     },
+    schoolHelp: { color: colors.textMuted, fontSize: 12, marginTop: -spacing.md, marginBottom: spacing.lg },
     roleRow: { flexDirection: 'row', gap: spacing.md, marginBottom: spacing.lg },
     roleCard: {
       flex: 1,

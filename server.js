@@ -81,6 +81,7 @@ app.get('/api/config', async (req, res) => {
 
 // Routes
 app.use('/api/auth', require('./routes/auth'));
+app.use('/api/schools', require('./routes/schools'));
 app.use('/api/questions', require('./routes/questions'));
 app.use('/api/exams', require('./routes/exams'));
 app.use('/api/attempts', require('./routes/attempts'));

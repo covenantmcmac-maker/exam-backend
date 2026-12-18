@@ -57,6 +57,10 @@ async function main() {
       // Configured => NOT dev mode => the server really talks to the gateway.
       PAYSTACK_SECRET_KEY: 'sk_test_fake',
       PAYSTACK_BASE_URL: gatewayBase,
+      STUB_SEED_SCHOOL: 'true',
+      STUB_ADMIN_EMAIL: 'admin@x.com',
+      STUB_ADMIN_NAME: 'Boss',
+      STUB_ADMIN_PASSWORD: 'secret1',
     },
     stdio: 'inherit',
   });
@@ -131,11 +135,14 @@ async function main() {
 
   try {
     console.log('\nSetup');
-    const admin = await req('POST', '/api/auth/register', {
-      body: { name: 'Boss', email: 'admin@x.com', password: 'secret1', role: 'admin' },
+    const admin = await req('POST', '/api/auth/login', {
+      body: { email: 'admin@x.com', password: 'secret1' },
     });
+    const schools = await req('GET', '/api/schools');
+    const schoolId = schools.body.schools?.[0]?._id;
     const adminTok = admin.body.token;
-    check('admin registered', admin.status === 201 && !!adminTok);
+    check('preconfigured admin can sign in', admin.status === 200 && !!adminTok && admin.body.user.profileComplete === true);
+    check('registration fixtures include an active school', !!schoolId);
 
     await req('PATCH', '/api/admin/config', {
       token: adminTok,
@@ -148,7 +155,7 @@ async function main() {
     console.log('\nRegistration fee: paid on Paystack but confirmation lost');
 
     const signup = await req('POST', '/api/auth/register', {
-      body: { name: 'Sam', email: 'sam@x.com', password: 'secret1', role: 'student' },
+      body: { name: 'Sam', email: 'sam@x.com', password: 'secret1', role: 'student', schoolId, matricNumber: 'SAM-001' },
     });
     check(
       'new student is asked for the registration fee',

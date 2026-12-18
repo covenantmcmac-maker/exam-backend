@@ -21,8 +21,16 @@ interface AuthState {
   loading: boolean;
   isTeacher: boolean;
   isAdmin: boolean;
-  login: (email: string, password: string) => Promise<User>;
-  register: (name: string, email: string, password: string, role: Role) => Promise<User>;
+  login: (identifier: string, password: string) => Promise<User>;
+  register: (payload: {
+    name: string;
+    email: string;
+    password: string;
+    role: Exclude<Role, 'admin'>;
+    schoolId: string;
+    matricNumber?: string;
+  }) => Promise<User>;
+  completeProfile: (payload: { schoolId?: string; matricNumber?: string }) => Promise<User>;
   logout: () => Promise<void>;
   refresh: () => Promise<void>;
 }
@@ -82,8 +90,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const login = useCallback(
-    async (email: string, password: string) => {
-      const res = await authApi.login(email.trim().toLowerCase(), password);
+    async (identifier: string, password: string) => {
+      const res = await authApi.login(identifier.trim(), password);
       await persist(res.token, res.user);
       return res.user;
     },
@@ -91,12 +99,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const register = useCallback(
-    async (name: string, email: string, password: string, role: Role) => {
-      const res = await authApi.register(name.trim(), email.trim().toLowerCase(), password, role);
+    async (payload: {
+      name: string;
+      email: string;
+      password: string;
+      role: Exclude<Role, 'admin'>;
+      schoolId: string;
+      matricNumber?: string;
+    }) => {
+      const res = await authApi.register({
+        ...payload,
+        name: payload.name.trim(),
+        email: payload.email.trim().toLowerCase(),
+        matricNumber: payload.matricNumber?.trim().toUpperCase(),
+      });
       await persist(res.token, res.user);
       return res.user;
     },
     [persist]
+  );
+
+  const completeProfile = useCallback(
+    async (payload: { schoolId?: string; matricNumber?: string }) => {
+      const res = await authApi.completeProfile({
+        ...payload,
+        matricNumber: payload.matricNumber?.trim().toUpperCase(),
+      });
+      await saveUser(res.user);
+      setUser(res.user);
+      return res.user;
+    },
+    []
   );
 
   const refresh = useCallback(async () => {
@@ -117,10 +150,11 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       isAdmin: user?.role === 'admin',
       login,
       register,
+      completeProfile,
       logout,
       refresh,
     }),
-    [user, loading, login, register, logout, refresh]
+    [user, loading, login, register, completeProfile, logout, refresh]
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

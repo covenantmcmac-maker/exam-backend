@@ -29,15 +29,17 @@ import type {
   ExamAttempt,
   Payment,
   Role,
+  School,
   User,
   Question,
 } from '../../api/types';
 
-type Tab = 'overview' | 'users' | 'exams' | 'attempts' | 'payments' | 'past';
+type Tab = 'overview' | 'users' | 'schools' | 'exams' | 'attempts' | 'payments' | 'past';
 
 const TABS: { key: Tab; label: string }[] = [
   { key: 'overview', label: 'Overview' },
   { key: 'users', label: 'Users' },
+  { key: 'schools', label: 'Schools' },
   { key: 'exams', label: 'Exams' },
   { key: 'attempts', label: 'Attempts' },
   { key: 'payments', label: 'Payments' },
@@ -70,6 +72,11 @@ export default function AdminPanelScreen() {
   const [platformConfig, setPlatformConfig] = useState<AdminPlatformConfig | null>(null);
   const [registrationFeeInput, setRegistrationFeeInput] = useState('0');
   const [configBusy, setConfigBusy] = useState(false);
+  const [schools, setSchools] = useState<School[]>([]);
+  const [schoolName, setSchoolName] = useState('');
+  const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
+  const [schoolsLoading, setSchoolsLoading] = useState(false);
+  const [schoolSaving, setSchoolSaving] = useState(false);
   const [users, setUsers] = useState<User[]>([]);
   const [userTotal, setUserTotal] = useState(0);
   const [userPages, setUserPages] = useState(0);
@@ -171,6 +178,18 @@ export default function AdminPanelScreen() {
     }
   }, [dialog]);
 
+  const loadSchools = useCallback(async () => {
+    setSchoolsLoading(true);
+    try {
+      const { schools: availableSchools } = await adminApi.schools();
+      setSchools(availableSchools);
+    } catch (err) {
+      void dialog.notify('Error', err instanceof Error ? err.message : 'Could not load schools.');
+    } finally {
+      setSchoolsLoading(false);
+    }
+  }, [dialog]);
+
   const loadPast = useCallback(async () => {
     try {
       setPastLoading(true);
@@ -214,10 +233,15 @@ export default function AdminPanelScreen() {
     }
   }, [tab, loadPast]);
 
+  useEffect(() => {
+    if (tab === 'schools') void loadSchools();
+  }, [tab, loadSchools]);
+
   const onRefresh = async () => {
     setRefreshing(true);
     const requests: Promise<void>[] = [load(), loadUsers(1, false)];
     if (tab === 'past') requests.push(loadPast());
+    if (tab === 'schools') requests.push(loadSchools());
     await Promise.all(requests);
     setRefreshing(false);
   };
@@ -313,6 +337,45 @@ export default function AdminPanelScreen() {
       );
     } catch (e) {
       void dialog.notify('Error', e instanceof Error ? e.message : 'Update failed.');
+    }
+  };
+
+  const saveSchool = async () => {
+    const name = schoolName.trim();
+    if (!name) {
+      void dialog.notify('School name required', 'Enter a school name before saving.');
+      return;
+    }
+
+    setSchoolSaving(true);
+    try {
+      if (editingSchoolId) {
+        const { school } = await adminApi.updateSchool(editingSchoolId, { name });
+        setSchools((previous) =>
+          previous.map((item) => (item._id === school._id ? school : item))
+            .sort((left, right) => left.name.localeCompare(right.name))
+        );
+      } else {
+        const { school } = await adminApi.createSchool(name);
+        setSchools((previous) => [...previous, school].sort((left, right) => left.name.localeCompare(right.name)));
+      }
+      setSchoolName('');
+      setEditingSchoolId(null);
+    } catch (err) {
+      void dialog.notify('Error', err instanceof Error ? err.message : 'Could not save school.');
+    } finally {
+      setSchoolSaving(false);
+    }
+  };
+
+  const toggleSchool = async (school: School) => {
+    try {
+      const { school: updated } = await adminApi.updateSchool(school._id, {
+        isActive: !school.isActive,
+      });
+      setSchools((previous) => previous.map((item) => (item._id === updated._id ? updated : item)));
+    } catch (err) {
+      void dialog.notify('Error', err instanceof Error ? err.message : 'Could not update school.');
     }
   };
 
@@ -915,6 +978,86 @@ export default function AdminPanelScreen() {
                 loading={usersLoadingMore}
                 onPress={() => void loadUsers(userPage + 1, true)}
               />
+            )}
+          </>
+        )}
+
+        {tab === 'schools' && (
+          <>
+            <Card>
+              <Text style={styles.cardTitle}>{editingSchoolId ? 'Edit school' : 'Add a school'}</Text>
+              <Text style={styles.sub}>Active schools appear in student and teacher registration.</Text>
+              <Field
+                label="School name"
+                value={schoolName}
+                onChangeText={setSchoolName}
+                placeholder="e.g. MAC Multimedia College"
+                autoCapitalize="words"
+                returnKeyType="done"
+                onSubmitEditing={() => void saveSchool()}
+              />
+              <View style={styles.actions}>
+                <Button
+                  title={editingSchoolId ? 'Save changes' : 'Add school'}
+                  onPress={() => void saveSchool()}
+                  loading={schoolSaving}
+                  style={{ flex: 1 }}
+                />
+                {editingSchoolId && (
+                  <Button
+                    title="Cancel"
+                    variant="ghost"
+                    onPress={() => {
+                      setEditingSchoolId(null);
+                      setSchoolName('');
+                    }}
+                    style={{ flex: 1 }}
+                  />
+                )}
+              </View>
+            </Card>
+
+            {schoolsLoading ? (
+              <Loading text="Loading schools…" />
+            ) : schools.length === 0 ? (
+              <Text style={styles.emptyNote}>No schools have been added yet.</Text>
+            ) : (
+              schools.map((school) => (
+                <Card key={school._id}>
+                  <View style={styles.rowTop}>
+                    <View style={{ flex: 1 }}>
+                      <Text style={styles.name}>{school.name}</Text>
+                      <Text style={styles.sub}>
+                        {school.isActive ? 'Available during registration' : 'Hidden from registration'}
+                      </Text>
+                    </View>
+                    <Badge
+                      text={school.isActive ? 'ACTIVE' : 'INACTIVE'}
+                      color={school.isActive ? colors.success : colors.textMuted}
+                      bg={school.isActive ? colors.successLight : colors.bg}
+                    />
+                  </View>
+                  <View style={styles.actions}>
+                    <Button
+                      title="Edit"
+                      variant="ghost"
+                      size="sm"
+                      style={{ flex: 1, minWidth: 100 }}
+                      onPress={() => {
+                        setEditingSchoolId(school._id);
+                        setSchoolName(school.name);
+                      }}
+                    />
+                    <Button
+                      title={school.isActive ? 'Deactivate' : 'Activate'}
+                      variant={school.isActive ? 'secondary' : 'primary'}
+                      size="sm"
+                      style={{ flex: 1, minWidth: 100 }}
+                      onPress={() => void toggleSchool(school)}
+                    />
+                  </View>
+                </Card>
+              ))
             )}
           </>
         )}

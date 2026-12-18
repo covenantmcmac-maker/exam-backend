@@ -44,7 +44,7 @@ export default function LoginScreen({ navigation }: Props) {
   const { login } = useAuth();
   const dialog = useDialog();
   const [config, setConfig] = useState<AppConfig | null>(null);
-  const [email, setEmail] = useState('');
+  const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -66,7 +66,7 @@ export default function LoginScreen({ navigation }: Props) {
       const pending = await loadPendingRegistrationPayment();
       if (!pending || pending.mode !== 'login' || cancelled) return;
 
-      setEmail((prev) => prev || pending.email);
+      setIdentifier((prev) => prev || pending.email);
       setPassword((prev) => prev || pending.password);
       setPaymentToken(pending.paymentToken);
       setRegistrationAmount(pending.amount);
@@ -115,15 +115,15 @@ export default function LoginScreen({ navigation }: Props) {
   }, [login]);
 
   const onSubmit = async () => {
-    if (!email.trim() || !password) {
-      setError('Please enter your email and password.');
+    if (!identifier.trim() || !password) {
+      setError('Please enter your email or matric number and password.');
       return;
     }
     setBusy(true);
     setError(null);
     try {
       await clearPendingRegistrationPayment();
-      await login(email, password);
+      await login(identifier, password);
       // Navigation happens automatically once the user is in context.
     } catch (e) {
       if (e instanceof ApiError && e.status === 402 && e.data?.purpose === 'registration') {
@@ -165,13 +165,13 @@ export default function LoginScreen({ navigation }: Props) {
       const outcome = await initiateRegistrationPayment(paymentToken);
       if (outcome.paid) {
         await clearPendingRegistrationPayment();
-        await login(email, password);
+        await login(identifier, password);
         return;
       }
 
       await savePendingRegistrationPayment({
         mode: 'login',
-        email,
+        email: identifier,
         password,
         paymentToken,
         amount: registrationAmount,
@@ -206,7 +206,7 @@ export default function LoginScreen({ navigation }: Props) {
       await clearPendingRegistrationPayment();
       setPendingRef(null);
       setCheckoutUrl(null);
-      await login(email, password);
+      await login(identifier, password);
     } catch (e) {
       setError(e instanceof Error ? e.message : 'Could not confirm payment.');
     } finally {
@@ -248,14 +248,12 @@ export default function LoginScreen({ navigation }: Props) {
           <ErrorNote message={error} />
 
           <Field
-            label="Email address"
-            value={email}
-            onChangeText={setEmail}
-            placeholder="you@example.com"
-            keyboardType="email-address"
+            label="Email or matric number"
+            value={identifier}
+            onChangeText={setIdentifier}
+            placeholder="you@example.com or MAC/2026/001"
             autoCapitalize="none"
-            autoComplete="email"
-            textContentType="emailAddress"
+            autoCorrect={false}
             returnKeyType="next"
           />
 

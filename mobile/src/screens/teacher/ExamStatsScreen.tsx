@@ -7,7 +7,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
-import { Button, Card, EmptyState, Loading, StatTile } from '../../components/ui';
+import { Button, Card, EmptyState, Field, Loading, StatTile } from '../../components/ui';
 import { attemptsApi, examsApi } from '../../api/endpoints';
 import { buildCsv, downloadCsv, safeFilename } from '../../utils/csv';
 import { useDialog } from '../../components/Dialog';
@@ -27,6 +27,7 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
   const dialog = useDialog();
   const [stats, setStats] = useState<ExamStats | null>(null);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
+  const [studentSearch, setStudentSearch] = useState('');
   const [examTitle, setExamTitle] = useState(title || 'Exam');
   const [passMark, setPassMark] = useState(50);
   const [loading, setLoading] = useState(true);
@@ -133,6 +134,14 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
 
   if (loading) return <Loading text="Loading results…" />;
 
+  const searchTerm = studentSearch.trim().toLowerCase();
+  const visibleAttempts = searchTerm
+    ? attempts.filter((attempt) => {
+        const student = typeof attempt.student === 'object' ? attempt.student : null;
+        return student?.name?.toLowerCase().includes(searchTerm) ?? false;
+      })
+    : attempts;
+
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
       <ScrollView
@@ -173,14 +182,29 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
           />
         </View>
 
+        <Field
+          value={studentSearch}
+          onChangeText={setStudentSearch}
+          placeholder="Search students by name…"
+          autoCapitalize="none"
+          autoCorrect={false}
+          accessibilityLabel="Search submissions by student name"
+        />
+
         {attempts.length === 0 ? (
           <EmptyState
             icon="👥"
             title="No submissions yet"
             subtitle="Results appear here as students complete the exam."
           />
+        ) : visibleAttempts.length === 0 ? (
+          <EmptyState
+            icon="🔎"
+            title="No students found"
+            subtitle="Try a different name or clear your search."
+          />
         ) : (
-          attempts.map((a) => {
+          visibleAttempts.map((a) => {
             const student = typeof a.student === 'object' ? a.student : null;
             const pct = Math.round(a.percentage || 0);
             const passed = pct >= passMark;

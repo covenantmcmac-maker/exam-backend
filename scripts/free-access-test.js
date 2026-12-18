@@ -86,6 +86,10 @@ async function main() {
     JWT_SECRET: 'test-secret',
     NODE_ENV: 'test',
     PAYSTACK_SECRET_KEY: '',
+    STUB_SEED_SCHOOL: 'true',
+    STUB_ADMIN_EMAIL: 'admin@free.test',
+    STUB_ADMIN_NAME: 'Admin',
+    STUB_ADMIN_PASSWORD: 'secret123',
     DEFAULT_ENTRY_FEE: '300',
     DEFAULT_REVIEW_FEE: '500',
     // Keep the registration fee path exercisable.
@@ -104,21 +108,24 @@ async function main() {
     await waitForServer();
 
     // ── An admin exists to flip the flag.
-    const adminReg = await req('POST', '/api/auth/register', {
-      body: { name: 'Admin', email: 'admin@free.test', password: 'secret123', role: 'admin' },
+    const adminLogin = await req('POST', '/api/auth/login', {
+      body: { email: 'admin@free.test', password: 'secret123' },
     });
-    const adminTok = adminReg.body?.token;
+    const schools = await req('GET', '/api/schools');
+    const schoolId = schools.body.schools?.[0]?._id;
+    const adminTok = adminLogin.body?.token;
+    check('preconfigured admin can sign in', adminLogin.status === 200 && Boolean(adminTok));
 
     // ── Two students are created while the fee is still 0, exactly like the
     // real platform where existing students predate the fee.
     const paidReg = await req('POST', '/api/auth/register', {
-      body: { name: 'Paid Student', email: 'paid@free.test', password: 'secret123', role: 'student' },
+      body: { name: 'Paid Student', email: 'paid@free.test', password: 'secret123', role: 'student', schoolId, matricNumber: 'PAID-001' },
     });
     const paidToken = paidReg.body?.token;
     check('a student can register while the fee is off', Boolean(paidToken), JSON.stringify(paidReg.body));
 
     const freeReg = await req('POST', '/api/auth/register', {
-      body: { name: 'Free Student', email: 'free@free.test', password: 'secret123', role: 'student' },
+      body: { name: 'Free Student', email: 'free@free.test', password: 'secret123', role: 'student', schoolId, matricNumber: 'FREE-001' },
     });
     check('the second student registers too', Boolean(freeReg.body?.token));
 

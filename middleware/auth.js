@@ -3,34 +3,53 @@ const User = require('../models/User');
 
 async function resolveUserFromAuthHeader(req) {
   const token = req.header('Authorization')?.replace('Bearer ', '');
-  if (!token) return { token: null, user: null, error: null };
+  if (!token) return { token: null, user: null, error: null, decoded: null };
 
   try {
     const decoded = jwt.verify(token, process.env.JWT_SECRET);
     const user = await User.findById(decoded.id).select('-password');
     if (!user) {
-      return { token, user: null, error: 'User not found' };
+      return { token, user: null, error: 'User not found', decoded };
     }
-    return { token, user, error: null };
+    return { token, user, error: null, decoded };
   } catch {
-    return { token, user: null, error: 'Token is not valid' };
+    return { token, user: null, error: 'Token is not valid', decoded: null };
   }
 }
 
-// Check if user is logged in
-const auth = async (req, res, next) => {
-  const { token, user, error } = await resolveUserFromAuthHeader(req);
+function isProfileComplete(user) {
+  if (user.role === 'admin') return true;
+  if (!user.school) return false;
+  return user.role !== 'student' || Boolean(user.matricNumber?.trim());
+}
 
-  if (!token) {
-    return res.status(401).json({ message: 'No token, access denied' });
-  }
-  if (!user) {
-    return res.status(401).json({ message: error || 'Token is not valid' });
-  }
+function createAuth({ allowIncomplete = false } = {}) {
+  return async (req, res, next) => {
+    const { token, user, error, decoded } = await resolveUserFromAuthHeader(req);
 
-  req.user = user;
-  next();
-};
+    if (!token) {
+      return res.status(401).json({ message: 'No token, access denied' });
+    }
+    if (!user) {
+      return res.status(401).json({ message: error || 'Token is not valid' });
+    }
+
+    const guestSession = decoded?.guestSession === true;
+    if (!allowIncomplete && !guestSession && !isProfileComplete(user)) {
+      return res.status(403).json({
+        code: 'PROFILE_COMPLETION_REQUIRED',
+        message: 'Complete your profile details before continuing'
+      });
+    }
+
+    req.user = user;
+    req.isGuestSession = guestSession;
+    next();
+  };
+}
+
+const auth = createAuth();
+const authAllowIncomplete = createAuth({ allowIncomplete: true });
 
 const optionalAuth = async (req, res, next) => {
   const { user } = await resolveUserFromAuthHeader(req);
@@ -50,4 +69,4 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { auth, optionalAuth, authorize };
+module.exports = { auth, authAllowIncomplete, optionalAuth, authorize, isProfileComplete };
