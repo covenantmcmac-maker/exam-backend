@@ -331,6 +331,12 @@ export default function ExamReviewScreen({ route, navigation }: Props) {
           )}
         </Card>
 
+        {review.pendingReview && (
+          <Text style={styles.hiddenNote}>
+            Awaiting marking: essay answers have not been marked yet, so this score is not final.
+          </Text>
+        )}
+
         <Text style={styles.sectionTitle}>Answers</Text>
 
         {review.questions.map((question, index) => (

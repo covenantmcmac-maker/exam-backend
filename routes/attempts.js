@@ -6,6 +6,7 @@ const { auth, authorize } = require('../middleware/auth');
 const { requireEntryPayment, requireReviewAccess } = require('../services/payment-access');
 const { requireExamAvailability, requireTeacherExamAccess } = require('../services/exam-access');
 const { hasPassed } = require('../services/pass-mark');
+const { TEXT_TYPES, idOf, awaitsMarking } = require('../services/marking');
 
 const MAX_SECURITY_WARNINGS = 3;
 const MAX_SAFE_MODE_VIOLATIONS = 3;
@@ -35,7 +36,9 @@ function buildSubmitResult(exam, attempt, message = 'Exam submitted successfully
     score: attempt.score,
     totalPoints: attempt.totalPoints,
     percentage: (attempt.percentage || 0).toFixed(2),
-    passed: hasPassed(exam, attempt.percentage)
+    pendingReview: !!attempt.pendingReview,
+    // No pass/fail verdict until the essays are marked.
+    passed: attempt.pendingReview ? undefined : hasPassed(exam, attempt.percentage)
   };
 }
 
@@ -60,6 +63,7 @@ function applyAnswers(attempt, answers) {
 /** Grade and close an active attempt. Used for manual and policy submissions. */
 async function finalizeAttempt(attempt, exam, { message, forced = false, securityAutoSubmit = false } = {}) {
   let totalScore = 0;
+  let pendingReview = false;
   const examQuestions = exam.questions || [];
 
   for (let i = 0; i < attempt.answers.length; i++) {
@@ -72,6 +76,7 @@ async function finalizeAttempt(attempt, exam, { message, forced = false, securit
     if (!question) continue;
 
     const maxPoints = examQ?.points || question.points || 1;
+    if (awaitsMarking(question, answer)) pendingReview = true;
 
     if (question.questionType === 'multiple-choice' ||
         question.questionType === 'true-false') {
@@ -97,6 +102,7 @@ async function finalizeAttempt(attempt, exam, { message, forced = false, securit
     ? (totalScore / attempt.totalPoints) * 100
     : 0;
   attempt.status = 'completed';
+  attempt.pendingReview = pendingReview;
   attempt.forcedSubmission = forced;
   attempt.completedAt = new Date();
   attempt.timeSpent = Math.floor(
@@ -475,6 +481,7 @@ router.get('/:attemptId/review', auth, async (req, res) => {
       },
       timeSpent: attempt.timeSpent,
       completedAt: attempt.completedAt,
+      pendingReview: !!attempt.pendingReview,
       questions
     };
 
@@ -482,7 +489,7 @@ router.get('/:attemptId/review', auth, async (req, res) => {
       payload.score = attempt.score;
       payload.totalPoints = attempt.totalPoints;
       payload.percentage = attempt.percentage;
-      payload.passed = hasPassed(exam, attempt.percentage);
+      payload.passed = attempt.pendingReview ? undefined : hasPassed(exam, attempt.percentage);
     }
 
     res.json(payload);
@@ -492,39 +499,138 @@ router.get('/:attemptId/review', auth, async (req, res) => {
   }
 });
 
+/**
+ * Load a submitted attempt for marking. Only the exam's creator or an admin
+ * may see or change marks. Sends the error response itself and returns null.
+ */
+async function loadForMarking(req, res) {
+  const attempt = await ExamAttempt.findById(req.params.attemptId);
+  if (!attempt || attempt.status === 'in-progress') {
+    res.status(404).json({ message: 'Submitted attempt not found' });
+    return null;
+  }
+  const exam = await Exam.findById(attempt.exam).populate('questions.question');
+  if (!exam) {
+    res.status(404).json({ message: 'Exam not found' });
+    return null;
+  }
+  if (req.user.role !== 'admin' && idOf(exam.creator) !== idOf(req.user)) {
+    res.status(403).json({ message: 'You can only mark your own exams' });
+    return null;
+  }
+
+  // The written-answer questions on this attempt, keyed by question id.
+  const written = new Map();
+  for (const ref of exam.questions || []) {
+    const question = ref.question;
+    if (question && TEXT_TYPES.includes(question.questionType)) {
+      written.set(idOf(question), {
+        question,
+        maxPoints: ref.points || question.points || 1
+      });
+    }
+  }
+  return { attempt, exam, written };
+}
+
+// WRITTEN ANSWERS TO MARK
+router.get('/:attemptId/marking', auth, authorize('teacher', 'admin'), async (req, res) => {
+  try {
+    const loaded = await loadForMarking(req, res);
+    if (!loaded) return;
+    const { attempt, exam, written } = loaded;
+    await attempt.populate('student', 'name email');
+
+    const questions = attempt.answers
+      .filter(answer => written.has(idOf(answer.question)))
+      .map(answer => {
+        const { question, maxPoints } = written.get(idOf(answer.question));
+        const marked = question.questionType === 'essay'
+          ? !awaitsMarking(question, answer)
+          : true;
+        return {
+          questionId: idOf(question),
+          questionText: question.questionText,
+          questionType: question.questionType,
+          modelAnswer: question.correctAnswer || question.explanation || '',
+          textAnswer: answer.textAnswer || '',
+          maxPoints,
+          pointsEarned: answer.pointsEarned || 0,
+          marked
+        };
+      });
+
+    res.json({
+      attemptId: attempt._id,
+      examTitle: exam.title,
+      studentName: attempt.student?.name || 'Student',
+      score: attempt.score,
+      totalPoints: attempt.totalPoints,
+      questions
+    });
+  } catch (error) {
+    console.error('Marking load error:', error);
+    res.status(500).json({ message: 'Error loading answers' });
+  }
+});
+
 // MANUAL GRADE
 router.patch('/:attemptId/grade', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const { grades } = req.body;
-
-    const attempt = await ExamAttempt.findById(req.params.attemptId);
-    if (!attempt) {
-      return res.status(404).json({ message: 'Attempt not found' });
+    if (!Array.isArray(grades) || grades.length === 0) {
+      return res.status(400).json({ message: 'Enter at least one mark' });
     }
 
-    let additionalScore = 0;
+    const loaded = await loadForMarking(req, res);
+    if (!loaded) return;
+    const { attempt, exam, written } = loaded;
 
+    // Validate everything before changing anything.
+    const changes = [];
     for (const grade of grades) {
-      const answerIndex = attempt.answers.findIndex(
-        a => a.question.toString() === grade.questionId
-      );
-      if (answerIndex !== -1) {
-        attempt.answers[answerIndex].pointsEarned = grade.pointsEarned;
-        attempt.answers[answerIndex].isCorrect = grade.pointsEarned > 0;
-        additionalScore += grade.pointsEarned;
+      const answer = attempt.answers.find(a => idOf(a.question) === String(grade?.questionId));
+      const info = written.get(String(grade?.questionId));
+      const points = grade?.pointsEarned;
+      if (!answer || !info) {
+        return res.status(400).json({ message: 'Only written answers on this attempt can be marked' });
       }
+      if (typeof points !== 'number' || !Number.isFinite(points) || points < 0 || points > info.maxPoints) {
+        return res.status(400).json({ message: `Marks must be between 0 and ${info.maxPoints}` });
+      }
+      changes.push({ answer, points });
     }
 
-    attempt.score += additionalScore;
-    attempt.percentage = (attempt.score / attempt.totalPoints) * 100;
-    attempt.status = 'graded';
+    for (const { answer, points } of changes) {
+      answer.pointsEarned = points;
+      answer.isCorrect = points > 0;
+      answer.graded = true;
+    }
+
+    // Recalculate from the answers, so marking twice never adds marks twice.
+    attempt.score = attempt.answers.reduce((sum, a) => sum + (a.pointsEarned || 0), 0);
+    attempt.percentage = attempt.totalPoints > 0
+      ? (attempt.score / attempt.totalPoints) * 100
+      : 0;
+    attempt.pendingReview = attempt.answers.some(
+      a => awaitsMarking(written.get(idOf(a.question))?.question, a)
+    );
+    attempt.status = attempt.pendingReview ? 'completed' : 'graded';
 
     await attempt.save();
-    res.json({ message: 'Graded successfully', attempt });
+    res.json({
+      message: attempt.pendingReview
+        ? 'Marks saved. Some essays still need marking.'
+        : `Marking complete: ${attempt.score}/${attempt.totalPoints}`,
+      attempt,
+      passed: attempt.pendingReview ? undefined : hasPassed(exam, attempt.percentage)
+    });
   } catch (error) {
+    console.error('Grading error:', error);
     res.status(500).json({ message: 'Error grading attempt' });
   }
 });
+
 // DELETE ATTEMPT (Teacher)
 router.delete('/:attemptId', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {

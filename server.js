@@ -70,6 +70,7 @@ app.get('/api/config', async (req, res) => {
 
     res.json({
       ...paystack.publicConfig(),
+      emailResetEnabled: require('./services/mailer').isEmailConfigured(),
       studentRegistrationFee,
       studentRegistrationFeeActive: studentRegistrationFee > 0,
       applyRegistrationFeeToExistingStudents:

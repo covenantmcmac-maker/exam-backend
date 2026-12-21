@@ -11,6 +11,12 @@ const {
 } = require('../services/exam-access');
 const paystack = require('../services/paystack');
 const { hasPassed } = require('../services/pass-mark');
+const {
+  TEXT_TYPES,
+  idOf,
+  attemptAwaitsMarking,
+  analyseQuestions,
+} = require('../services/marking');
 const crypto = require('crypto');
 
 // CREATE EXAM
@@ -417,18 +423,32 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
       passRate: 0
     };
 
-    if (attempts.length > 0) {
-      const scores = attempts.map(a => a.percentage || 0);
+    const writtenIds = new Set(
+      exam.questions
+        .filter(ref => ref.question && TEXT_TYPES.includes(ref.question.questionType))
+        .map(ref => idOf(ref.question))
+    );
+    const rows = attempts.map(a => ({
+      ...(a.toObject ? a.toObject() : a),
+      pendingReview: attemptAwaitsMarking(exam, a),
+      hasWrittenAnswers: (a.answers || []).some(x => writtenIds.has(idOf(x.question)))
+    }));
+    // Scores that are still missing essay marks would drag the figures down.
+    const marked = rows.filter(a => !a.pendingReview);
+    stats.awaitingMarking = rows.length - marked.length;
+
+    if (marked.length > 0) {
+      const scores = marked.map(a => a.percentage || 0);
       stats.averageScore = scores.reduce((a, b) => a + b, 0) / scores.length;
       stats.highestScore = Math.max(...scores);
       stats.lowestScore = Math.min(...scores);
-      const passedCount = attempts.filter(
+      const passedCount = marked.filter(
         a => hasPassed(exam, a.percentage)
       ).length;
-      stats.passRate = (passedCount / attempts.length) * 100;
+      stats.passRate = (passedCount / marked.length) * 100;
     }
 
-    res.json({ exam, attempts, stats });
+    res.json({ exam, attempts: rows, stats, questionStats: analyseQuestions(exam, attempts) });
   } catch (error) {
     console.error('Stats error:', error);
     res.status(500).json({ message: 'Error fetching statistics' });

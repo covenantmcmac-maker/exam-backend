@@ -20,6 +20,8 @@ const examAttemptSchema = new mongoose.Schema({
       selectedOption: Number,
       textAnswer: String,
       isCorrect: Boolean,
+      // Set once a teacher has marked this answer by hand.
+      graded: Boolean,
       pointsEarned: {
         type: Number,
         default: 0
@@ -46,6 +48,8 @@ const examAttemptSchema = new mongoose.Schema({
       default: false
     }
   },
+  // True while any essay answer is still waiting for a teacher.
+  pendingReview: Boolean,
   score: {
     type: Number,
     default: 0

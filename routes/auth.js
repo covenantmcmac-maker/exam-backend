@@ -15,6 +15,8 @@ const {
   getRegistrationRequirement,
 } = require('../services/registration-access');
 const { markPasswordModified } = require('../services/account-security');
+const { isEmailConfigured } = require('../services/mailer');
+const { sendResetCode, resetWithCode } = require('../services/password-reset');
 
 function signToken(user, expiresIn = '7d') {
   return jwt.sign(
@@ -238,6 +240,40 @@ router.post('/guest-register', async (req, res) => {
   res.status(410).json({
     message: 'Guest exam joining has been removed. Please sign in or create an account first.'
   });
+});
+
+// FORGOT PASSWORD — email a one-time code.
+router.post('/forgot-password', (req, res) => {
+  if (!isEmailConfigured()) {
+    return res.status(503).json({ message: 'Email reset is not set up. Please contact the admin.' });
+  }
+  const identifier = req.body.identifier;
+  if (!identifier) {
+    return res.status(400).json({ message: 'Enter your email or matric number' });
+  }
+  // Reply first: the same answer, at the same speed, whether or not the
+  // account exists, so this cannot be used to discover who is registered.
+  res.json({ message: 'If that account exists, a code has been sent to its email address.' });
+  sendResetCode(identifier).catch(err => console.error('Reset email failed:', err.message));
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { identifier, code, newPassword } = req.body;
+    if (!identifier || !code || !newPassword) {
+      return res.status(400).json({ message: 'Enter the code and a new password' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword === '123456') {
+      return res.status(400).json({ message: 'Use at least 6 characters, and not 123456' });
+    }
+    if (!(await resetWithCode(identifier, code, newPassword))) {
+      return res.status(400).json({ message: 'That code is wrong or has expired. Request a new one.' });
+    }
+    res.json({ message: 'Password changed. You can now sign in.' });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    res.status(500).json({ message: 'Could not reset the password' });
+  }
 });
 
 // CHANGE PASSWORD

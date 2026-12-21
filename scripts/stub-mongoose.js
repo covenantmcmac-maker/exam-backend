@@ -556,7 +556,11 @@ function makeModel(name, schemaDef) {
 
 function applyUpdate(doc, update) {
   for (const [k, v] of Object.entries(update)) {
-    if (k === '$set') {
+    if (k === '$inc') {
+      for (const [ik, iv] of Object.entries(v)) {
+        setPath(doc, ik, (Number(getPath(doc, ik)) || 0) + iv);
+      }
+    } else if (k === '$set') {
       for (const [sk, sv] of Object.entries(v)) {
         setPath(doc, sk, sv);
       }

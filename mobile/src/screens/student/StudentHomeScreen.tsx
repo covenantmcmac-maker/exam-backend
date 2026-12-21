@@ -81,12 +81,14 @@ export default function StudentHomeScreen({ navigation }: Props) {
   };
 
   const completed = attempts.length;
-  const visibleAttempts = attempts.filter(scoreIsVisible);
+  // Half-marked scores are not results yet.
+  const visibleAttempts = attempts.filter((a) => scoreIsVisible(a) && !a.pendingReview);
   const visibleCount = visibleAttempts.length;
   const avg =
     visibleCount > 0
       ? Math.round(visibleAttempts.reduce((sum, a) => sum + (a.percentage || 0), 0) / visibleCount)
       : 0;
+  const noScore = attempts.some((a) => a.pendingReview) ? '—' : 'Hidden';
   const best =
     visibleCount > 0 ? Math.round(Math.max(...visibleAttempts.map((a) => a.percentage || 0))) : 0;
 
@@ -135,12 +137,12 @@ export default function StudentHomeScreen({ navigation }: Props) {
           <StatTile label="Exams taken" value={completed} />
           <StatTile
             label="Average"
-            value={completed === 0 ? '—' : visibleCount > 0 ? `${avg}%` : 'Hidden'}
+            value={completed === 0 ? '—' : visibleCount > 0 ? `${avg}%` : noScore}
             tint={colors.accent}
           />
           <StatTile
             label="Best score"
-            value={completed === 0 ? '—' : visibleCount > 0 ? `${best}%` : 'Hidden'}
+            value={completed === 0 ? '—' : visibleCount > 0 ? `${best}%` : noScore}
             tint={colors.success}
           />
         </View>
@@ -159,7 +161,7 @@ export default function StudentHomeScreen({ navigation }: Props) {
 
             {attempts.slice(0, 3).map((a) => {
               const exam = typeof a.exam === 'object' ? a.exam : null;
-              const visible = scoreIsVisible(a);
+              const visible = scoreIsVisible(a) && !a.pendingReview;
               const pct = Math.round(a.percentage || 0);
               const passed = pct >= (exam?.settings?.passingMarks ?? 50);
               return (
@@ -169,7 +171,11 @@ export default function StudentHomeScreen({ navigation }: Props) {
                       {exam?.title || 'Exam'}
                     </Text>
                     <Text style={styles.resultMeta}>
-                      {visible ? `${a.score ?? 0}/${a.totalPoints ?? 0} points` : 'Score hidden by teacher'}
+                      {a.pendingReview
+                        ? 'Awaiting marking'
+                        : visible
+                          ? `${a.score ?? 0}/${a.totalPoints ?? 0} points`
+                          : 'Score hidden by teacher'}
                     </Text>
                   </View>
                   <View
@@ -196,7 +202,7 @@ export default function StudentHomeScreen({ navigation }: Props) {
                         },
                       ]}
                     >
-                      {visible ? `${pct}%` : 'Hidden'}
+                      {a.pendingReview ? 'Marking' : visible ? `${pct}%` : 'Hidden'}
                     </Text>
                   </View>
                 </Card>

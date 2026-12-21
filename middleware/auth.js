@@ -11,6 +11,12 @@ async function resolveUserFromAuthHeader(req) {
     if (!user) {
       return { token, user: null, error: 'User not found', decoded };
     }
+    const validAfter = user.sessionsValidAfter
+      ? Math.floor(new Date(user.sessionsValidAfter).getTime() / 1000)
+      : 0;
+    if (decoded.iat < validAfter) {
+      return { token, user: null, error: 'Your password changed. Please sign in again.', decoded };
+    }
     return { token, user, error: null, decoded };
   } catch {
     return { token, user: null, error: 'Token is not valid', decoded: null };

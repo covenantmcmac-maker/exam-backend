@@ -311,6 +311,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
         passed: res.passed,
         timeSpent: res.timeSpent,
         allowReview: res.allowReview,
+        pendingReview: res.pendingReview,
         attemptId: res.attemptId || attemptIdRef.current || undefined,
         examTitle: exam?.title,
       });

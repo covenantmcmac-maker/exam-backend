@@ -141,6 +141,12 @@ export default function LoginScreen({ navigation }: Props) {
   };
 
   const onForgotPassword = async () => {
+    // Fetched fresh in case the first load happened while the server was asleep.
+    const latest = config ?? (await configApi.get().catch(() => null));
+    if (latest?.emailResetEnabled) {
+      navigation.navigate('ForgotPassword');
+      return;
+    }
     const action = await dialog.choose<'whatsapp' | 'email'>(
       'Forgot password?',
       'Contact the admin for a temporary password, then sign in and choose a new one.',

@@ -22,6 +22,8 @@ import type {
   SubmitResult,
   User,
   VerifyPaymentResult,
+  MarkingSheet,
+  QuestionStat,
 } from './types';
 
 /* ----------------------------------------------------------------- config */
@@ -52,6 +54,20 @@ interface AuthResponse {
 }
 
 export const authApi = {
+  forgotPassword: (identifier: string) =>
+    request<{ message: string }>('/api/auth/forgot-password', {
+      method: 'POST',
+      body: { identifier },
+      auth: false,
+    }),
+
+  resetPassword: (identifier: string, code: string, newPassword: string) =>
+    request<{ message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: { identifier, code, newPassword },
+      auth: false,
+    }),
+
   login: (identifier: string, password: string) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
@@ -124,7 +140,7 @@ export const examsApi = {
     }),
 
   stats: (id: string) =>
-    request<{ exam: Exam; attempts: ExamAttempt[]; stats: ExamStats }>(
+    request<{ exam: Exam; attempts: ExamAttempt[]; stats: ExamStats; questionStats?: QuestionStat[] }>(
       `/api/exams/${id}/stats`
     ),
 
@@ -332,6 +348,9 @@ export const attemptsApi = {
 
   review: (attemptId: string) =>
     request<ExamReview>(`/api/attempts/${attemptId}/review`),
+
+  marking: (attemptId: string) =>
+    request<MarkingSheet>(`/api/attempts/${attemptId}/marking`),
 
   grade: (attemptId: string, grades: { questionId: string; pointsEarned: number }[]) =>
     request<{ message: string; attempt: ExamAttempt }>(`/api/attempts/${attemptId}/grade`, {
