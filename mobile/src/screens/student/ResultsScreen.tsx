@@ -86,10 +86,10 @@ export default function ResultsScreen() {
         return [
           exam?.title || 'Exam',
           exam?.subject || '',
-          visible ? item.score ?? 0 : 'Hidden',
-          visible ? item.totalPoints ?? 0 : 'Hidden',
-          visible ? `${Math.round(item.percentage || 0)}%` : 'Hidden',
-          item.status,
+          item.pendingReview ? '' : visible ? item.score ?? 0 : 'Hidden',
+          item.pendingReview ? '' : visible ? item.totalPoints ?? 0 : 'Hidden',
+          item.pendingReview ? '' : visible ? `${Math.round(item.percentage || 0)}%` : 'Hidden',
+          item.pendingReview ? 'awaiting marking' : item.status,
           item.completedAt ? new Date(item.completedAt).toLocaleString() : '',
           formatDuration(item.timeSpent),
         ];
@@ -149,7 +149,11 @@ export default function ResultsScreen() {
                   <Text style={styles.examTitle}>{exam?.title || 'Exam'}</Text>
                   {!!exam?.subject && <Text style={styles.subject}>{exam.subject}</Text>}
                 </View>
-                {scoreVisible ? (
+                {item.pendingReview ? (
+                  <View style={[styles.pctPill, { backgroundColor: colors.warningLight }]}>
+                    <Text style={[styles.pctText, { color: colors.warning }]}>Marking</Text>
+                  </View>
+                ) : scoreVisible ? (
                   <View
                     style={[
                       styles.pctPill,
@@ -169,7 +173,17 @@ export default function ResultsScreen() {
                 )}
               </View>
 
-              {scoreVisible ? (
+              {item.pendingReview ? (
+                <>
+                  <Text style={styles.hiddenNote}>
+                    Awaiting marking. Your result appears after your teacher marks the essay answers.
+                  </Text>
+                  <View style={styles.metaRow}>
+                    <Text style={styles.meta}>⏱ {formatDuration(item.timeSpent)}</Text>
+                    <Text style={styles.meta}>{formatDate(item.completedAt)}</Text>
+                  </View>
+                </>
+              ) : scoreVisible ? (
                 <>
                   <View style={styles.bar}>
                     <View

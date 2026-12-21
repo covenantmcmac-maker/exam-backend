@@ -142,6 +142,8 @@ export interface User {
   /** Subscription flag kept in sync with accessType by the admin endpoints. */
   isPaid?: boolean;
   mustChangePassword?: boolean;
+  /** 'pending' until an admin approves a self-registered teacher. */
+  teacherStatus?: 'pending' | 'approved';
   createdAt?: string;
 }
 
@@ -261,9 +263,45 @@ export interface ExamAttempt {
   securityViolations?: SecurityViolations;
   canReview?: boolean;
   resultsHidden?: boolean;
+  /** Essay answers are still waiting for a teacher. */
+  pendingReview?: boolean;
+  hasWrittenAnswers?: boolean;
+}
+
+export interface QuestionStat {
+  questionId: string;
+  number: number;
+  questionText: string;
+  questionType: string;
+  total: number;
+  missed: number;
+  skipped: number;
+  unmarked: number;
+  missedPercent: number;
+  averagePercent: number;
+  options: { text: string; isCorrect: boolean; count: number }[];
+}
+
+export interface MarkingSheet {
+  attemptId: string;
+  examTitle: string;
+  studentName: string;
+  score: number;
+  totalPoints: number;
+  questions: {
+    questionId: string;
+    questionText: string;
+    questionType: string;
+    modelAnswer: string;
+    textAnswer: string;
+    maxPoints: number;
+    pointsEarned: number;
+    marked: boolean;
+  }[];
 }
 
 export interface SubmitResult {
+  pendingReview?: boolean;
   message: string;
   showResults: boolean;
   allowReview?: boolean;
@@ -300,6 +338,7 @@ export interface ReviewQuestion {
 }
 
 export interface ExamReview {
+  pendingReview?: boolean;
   attemptId: string;
   exam: Pick<Exam, '_id' | 'title' | 'subject'> & {
     settings: Pick<ExamSettings, 'showResults' | 'allowReview' | 'passingMarks' | 'totalMarks'>;
@@ -321,6 +360,7 @@ export interface ExamStats {
   highestScore: number;
   lowestScore: number;
   passRate: number;
+  awaitingMarking?: number;
 }
 
 export interface AdminStats {

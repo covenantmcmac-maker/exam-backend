@@ -116,12 +116,20 @@ async function main() {
 
     check('admin authenticates and is profile-complete without a school', admin.status === 200 && admin.body.user?.role === 'admin' && admin.body.user.profileComplete === true);
     check('public registration exposes the active school', publicSchools.status === 200 && !!schoolId);
-    check('teacher registers with a school', teacher.status === 201 && teacher.body.user?.role === 'teacher');
+    check('new teacher must wait for approval and gets no token', teacher.status === 403 && teacher.body.code === 'TEACHER_APPROVAL_PENDING' && !teacher.body.token);
+    const pendingLogin = await req('POST', '/api/auth/login', { body: { email: 'ada@x.com', password: 'secret1' } });
+    check('pending teacher cannot sign in', pendingLogin.status === 403 && !pendingLogin.body.token);
+    const pendingList = await req('GET', '/api/admin/users?search=ada%40x.com', { token: admin.body.token });
+    const pendingId = pendingList.body.users[0]?._id;
+    check('admin sees the pending teacher', pendingList.body.users[0]?.teacherStatus === 'pending');
+    const approval = await req('PATCH', `/api/admin/users/${pendingId}/approve-teacher`, { token: admin.body.token });
+    const approvedLogin = await req('POST', '/api/auth/login', { body: { email: 'ada@x.com', password: 'secret1' } });
+    check('approved teacher can sign in', approval.status === 200 && approvedLogin.status === 200 && approvedLogin.body.user.role === 'teacher');
     check('student registers with school and matric number', studentExisting.status === 201 && studentExisting.body.user?.matricNumber === 'LEGACY-001');
     check('paying student registers before fee activation', studentPaid.status === 201);
 
     const adminTok = admin.body.token;
-    const teacherTok = teacher.body.token;
+    const teacherTok = approvedLogin.body.token;
 
     const incompleteLogin = await req('POST', '/api/auth/login', {
       body: { email: 'profile-legacy@x.com', password: 'secret1' },
@@ -395,28 +403,67 @@ async function main() {
     const legacyReviewInit = await req('POST', '/api/payments/initiate', { token: studentTok, body: { purpose: 'review', attemptId } });
     check('review payment without examId still resolves exam', legacyReviewInit.status === 200 && legacyReviewInit.body.payment.exam === pastId, JSON.stringify(legacyReviewInit.body));
 
+    console.log('\nLost autosaves, pass mark and safe mode');
+    const paper = await req('POST', '/api/exams', {
+      token: teacherTok,
+      body: {
+        title: 'Two marks',
+        questions: [{ question: q1.body._id, points: 1 }, { question: q2.body._id, points: 1 }],
+        settings: { duration: 10, passingMarks: 40, isPublished: true, safeMode: false },
+      },
+    });
+    await req('POST', '/api/exams/join', { token: studentTok, body: { accessCode: paper.body.accessCode } });
+    const sitting = await req('POST', '/api/attempts/start', { token: studentTok, body: { examId: paper.body.exam._id } });
+    const sittingId = sitting.body.attempt?._id;
+    for (let i = 0; i < 4; i++) {
+      await req('POST', `/api/attempts/${sittingId}/security-flag`, { token: studentTok, body: { reason: 'tab' } });
+    }
+    const flagged = await req('POST', `/api/attempts/${sittingId}/security-flag`, { token: studentTok, body: { reason: 'tab' } });
+    check('safe mode off: repeated flags never add strikes or submit', flagged.body.warningCount === 0 && flagged.body.autoSubmitted === false, JSON.stringify(flagged.body));
+    // Nothing was autosaved: the answers arrive only with the submission.
+    const late = await req('POST', `/api/attempts/${sittingId}/submit`, {
+      token: studentTok,
+      body: { answers: [{ questionId: q1.body._id, selectedOption: 1 }] },
+    });
+    check('answers sent with submit are graded', late.body.score === 1, JSON.stringify(late.body));
+    check('pass mark is a percentage: 1 of 2 (50%) passes at 40', late.body.passed === true, JSON.stringify(late.body));
+
     console.log('\nAdmin password reset flows');
     const singleReset = await req('POST', `/api/admin/users/${studentUnlocked.body.user.id}/reset-password`, { token: adminTok });
-    check('single admin reset sets default password and mustChangePassword', singleReset.status === 200 && singleReset.body.user.mustChangePassword === true, JSON.stringify(singleReset.body));
+    const tempOne = singleReset.body.temporaryPassword;
+    check('single admin reset returns a random temporary password', singleReset.status === 200 && singleReset.body.user.mustChangePassword === true && /^[a-z2-9]{8}$/.test(tempOne || ''), JSON.stringify(singleReset.body));
 
     const oldPasswordRejected = await req('POST', '/api/auth/login', { body: { email: 'sam@x.com', password: 'secret1' } });
     check('old password stops working after single reset', oldPasswordRejected.status === 401);
+    const sharedRejected = await req('POST', '/api/auth/login', { body: { email: 'sam@x.com', password: '123456' } });
+    check('123456 does not open a reset account', sharedRejected.status === 401);
 
-    const defaultPasswordLogin = await req('POST', '/api/auth/login', { body: { email: 'sam@x.com', password: '123456' } });
-    check('single-reset student can sign in with 123456 and mustChangePassword', defaultPasswordLogin.status === 200 && defaultPasswordLogin.body.user.mustChangePassword === true, JSON.stringify(defaultPasswordLogin.body));
-    const defaultPasswordTok = defaultPasswordLogin.body.token;
+    const tempLogin = await req('POST', '/api/auth/login', { body: { email: 'sam@x.com', password: tempOne } });
+    check('single-reset student signs in with the temporary password', tempLogin.status === 200 && tempLogin.body.user.mustChangePassword === true, JSON.stringify(tempLogin.body));
+    const tempTok = tempLogin.body.token;
 
-    const changed = await req('PATCH', '/api/auth/change-password', { token: defaultPasswordTok, body: { currentPassword: '123456', newPassword: 'renewed1' } });
+    const weak = await req('PATCH', '/api/auth/change-password', { token: tempTok, body: { currentPassword: tempOne, newPassword: '123456' } });
+    check('cannot change the password to 123456', weak.status === 400);
+    const changed = await req('PATCH', '/api/auth/change-password', { token: tempTok, body: { currentPassword: tempOne, newPassword: 'renewed1' } });
     check('change-password succeeds for reset account', changed.status === 200);
 
-    const meAfterChange = await req('GET', '/api/auth/me', { token: defaultPasswordTok });
+    const meAfterChange = await req('GET', '/api/auth/me', { token: tempTok });
     check('change-password clears mustChangePassword on /me', meAfterChange.status === 200 && meAfterChange.body.user.mustChangePassword === false, JSON.stringify(meAfterChange.body));
 
-    const bulkReset = await req('POST', '/api/admin/users/reset-passwords', { token: adminTok, body: { confirm: true } });
-    check('bulk reset covers all students, including the completed legacy profile', bulkReset.status === 200 && bulkReset.body.resetCount === 4, JSON.stringify(bulkReset.body));
+    const outdated = await req('POST', '/api/admin/users/reset-passwords', { token: adminTok, body: { confirm: true } });
+    check('an outdated app cannot reset passwords it would never show', outdated.status === 400);
 
-    const legacyAfterBulk = await req('POST', '/api/auth/login', { body: { email: 'legacy@x.com', password: '123456' } });
-    check('bulk-reset legacy student logs in with 123456 and mustChangePassword', legacyAfterBulk.status === 200 && legacyAfterBulk.body.user.mustChangePassword === true, JSON.stringify(legacyAfterBulk.body));
+    const credentials = [];
+    for (let offset = 0; offset < 4; offset += 3) {
+      const batch = await req('POST', '/api/admin/users/reset-passwords', { token: adminTok, body: { confirm: true, offset, limit: 3 } });
+      credentials.push(...(batch.body.credentials || []));
+    }
+    check('batched bulk reset covers every student once', credentials.length === 4 && new Set(credentials.map((c) => c.email)).size === 4, JSON.stringify(credentials));
+    check('every student gets a different password', new Set(credentials.map((c) => c.temporaryPassword)).size === 4);
+
+    const legacyTemp = credentials.find((c) => c.email === 'legacy@x.com')?.temporaryPassword;
+    const legacyAfterBulk = await req('POST', '/api/auth/login', { body: { email: 'legacy@x.com', password: legacyTemp } });
+    check('bulk-reset student signs in with their own temporary password', legacyAfterBulk.status === 200 && legacyAfterBulk.body.user.mustChangePassword === true, JSON.stringify(legacyAfterBulk.body));
 
     const teacherAfterBulk = await req('POST', '/api/auth/login', { body: { email: 'ada@x.com', password: 'secret1' } });
     const adminAfterBulk = await req('POST', '/api/auth/login', { body: { email: 'admin@x.com', password: 'secret1' } });

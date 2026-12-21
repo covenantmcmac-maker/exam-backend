@@ -434,7 +434,7 @@ export default function ExamBuilderScreen({ route, navigation }: Props) {
               style={{ textAlign: 'center' }}
             />
             <Field
-              label="Pass mark"
+              label="Pass mark (%)"
               value={passingMarks}
               onChangeText={setPassingMarks}
               keyboardType="number-pad"

@@ -7,6 +7,8 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useFocusEffect } from '@react-navigation/native';
+import QuestionAnalysis from './QuestionAnalysis';
 import { Button, Card, EmptyState, Field, Loading, StatTile } from '../../components/ui';
 import { attemptsApi, examsApi } from '../../api/endpoints';
 import { buildCsv, downloadCsv, safeFilename } from '../../utils/csv';
@@ -14,7 +16,7 @@ import { useDialog } from '../../components/Dialog';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import type { Colors } from '../../theme';
-import type { ExamAttempt, ExamStats } from '../../api/types';
+import type { ExamAttempt, ExamStats, QuestionStat } from '../../api/types';
 import type { NativeStackScreenProps } from '@react-navigation/native-stack';
 import type { RootStackParamList } from '../../navigation/types';
 
@@ -28,6 +30,8 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
   const [stats, setStats] = useState<ExamStats | null>(null);
   const [attempts, setAttempts] = useState<ExamAttempt[]>([]);
   const [studentSearch, setStudentSearch] = useState('');
+  const [questionStats, setQuestionStats] = useState<QuestionStat[]>([]);
+  const [view, setView] = useState<'students' | 'questions'>('students');
   const [examTitle, setExamTitle] = useState(title || 'Exam');
   const [passMark, setPassMark] = useState(50);
   const [loading, setLoading] = useState(true);
@@ -42,6 +46,7 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
       const res = await examsApi.stats(examId);
       setStats(res.stats);
       setAttempts(res.attempts);
+      setQuestionStats(res.questionStats || []);
       setExamTitle(res.exam?.title || title || 'Exam');
       setPassMark(res.exam?.settings?.passingMarks ?? 50);
     } catch (e) {
@@ -51,9 +56,12 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
     }
   }, [dialog, examId, title]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
+  // Reload on return, so marks just saved show up.
+  useFocusEffect(
+    useCallback(() => {
+      void load();
+    }, [load])
+  );
 
   const onRefresh = async () => {
     setRefreshing(true);
@@ -112,7 +120,7 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
           attempt.score ?? 0,
           attempt.totalPoints ?? 0,
           `${pct}%`,
-          pct >= passMark ? 'Yes' : 'No',
+          attempt.pendingReview ? 'Awaiting marking' : pct >= passMark ? 'Yes' : 'No',
           attempt.status,
           attempt.startedAt ? new Date(attempt.startedAt).toLocaleString() : '',
           attempt.completedAt ? new Date(attempt.completedAt).toLocaleString() : '',
@@ -171,6 +179,34 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
           />
         </View>
 
+        {!!stats?.awaitingMarking && (
+          <Text style={[styles.securityMeta, { marginTop: spacing.md }]}>
+            {stats.awaitingMarking} submission(s) need marking. They are left out of the average and
+            pass rate until marked.
+          </Text>
+        )}
+
+        <View style={[styles.statRow, { marginTop: spacing.lg }]}>
+          <Button
+            title="Students"
+            size="sm"
+            variant={view === 'students' ? 'primary' : 'secondary'}
+            onPress={() => setView('students')}
+          />
+          <Button
+            title="Question analysis"
+            size="sm"
+            variant={view === 'questions' ? 'primary' : 'secondary'}
+            onPress={() => setView('questions')}
+          />
+        </View>
+
+        {view === 'questions' ? (
+          <View style={{ marginTop: spacing.md }}>
+            <QuestionAnalysis items={questionStats} />
+          </View>
+        ) : (
+          <>
         <View style={styles.sectionHeader}>
           <Text style={styles.sectionTitle}>Submissions ({attempts.length})</Text>
           <Button
@@ -208,6 +244,12 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
             const student = typeof a.student === 'object' ? a.student : null;
             const pct = Math.round(a.percentage || 0);
             const passed = pct >= passMark;
+            const pillBg = a.pendingReview
+              ? colors.warningLight
+              : passed ? colors.successLight : colors.dangerLight;
+            const pillFg = a.pendingReview
+              ? colors.warning
+              : passed ? colors.success : colors.danger;
             const warningCount = a.securityViolations?.count || 0;
             return (
               <Card key={a._id}>
@@ -216,19 +258,9 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
                     <Text style={styles.studentName}>{student?.name || 'Student'}</Text>
                     <Text style={styles.studentEmail}>{student?.email}</Text>
                   </View>
-                  <View
-                    style={[
-                      styles.pctPill,
-                      { backgroundColor: passed ? colors.successLight : colors.dangerLight },
-                    ]}
-                  >
-                    <Text
-                      style={[
-                        styles.pctText,
-                        { color: passed ? colors.success : colors.danger },
-                      ]}
-                    >
-                      {pct}%
+                  <View style={[styles.pctPill, { backgroundColor: pillBg }]}>
+                    <Text style={[styles.pctText, { color: pillFg }]}>
+                      {a.pendingReview ? 'To mark' : `${pct}%`}
                     </Text>
                   </View>
                 </View>
@@ -250,6 +282,16 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
                   </Text>
                 )}
 
+                {a.hasWrittenAnswers && (
+                  <Button
+                    title={a.pendingReview ? 'Mark answers' : 'Review marks'}
+                    variant={a.pendingReview ? 'primary' : 'secondary'}
+                    size="sm"
+                    style={{ marginTop: spacing.md, alignSelf: 'flex-start' }}
+                    onPress={() => navigation.navigate('MarkAttempt', { attemptId: a._id })}
+                  />
+                )}
+
                 <Button
                   title="Delete attempt (allow retake)"
                   variant="ghost"
@@ -260,6 +302,8 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
               </Card>
             );
           })
+        )}
+          </>
         )}
       </ScrollView>
     </SafeAreaView>

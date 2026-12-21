@@ -3,6 +3,8 @@ import type { NavigatorScreenParams } from '@react-navigation/native';
 export type AuthStackParamList = {
   Login: undefined;
   Register: undefined;
+  ForgotPassword: undefined;
+  About: undefined;
 };
 
 export type StudentTabParamList = {
@@ -35,12 +37,15 @@ export type RootStackParamList = {
     showResults: boolean;
     allowReview?: boolean;
     attemptId?: string;
+    pendingReview?: boolean;
     examTitle?: string;
     isPastQuestion?: boolean;
   };
   ExamReview: { attemptId: string };
   ExamBuilder: { examId?: string; source?: 'teacher' | 'past' } | undefined;
   ExamStats: { examId: string; title?: string };
+  MarkAttempt: { attemptId: string };
+  About: undefined;
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;
   AdminPanel: undefined;

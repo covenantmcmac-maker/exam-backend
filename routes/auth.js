@@ -3,12 +3,26 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const School = require('../models/School');
-const { auth, authAllowIncomplete, isProfileComplete } = require('../middleware/auth');
+const {
+  auth,
+  authAllowIncomplete,
+  isProfileComplete,
+  isAwaitingApproval,
+  APPROVAL_PENDING,
+} = require('../middleware/auth');
 const {
   buildRegistrationPaymentRequiredPayload,
   getRegistrationRequirement,
 } = require('../services/registration-access');
 const { markPasswordModified } = require('../services/account-security');
+const SecurityQuestion = require('../models/SecurityQuestion');
+const {
+  QUESTIONS,
+  normalise,
+  saveQuestion,
+  questionFor,
+  resetWithAnswer,
+} = require('../services/security-question');
 
 function signToken(user, expiresIn = '7d') {
   return jwt.sign(
@@ -79,11 +93,18 @@ router.post('/register', async (req, res) => {
       password,
       role,
       school: school._id,
-      ...(role === 'student' ? { matricNumber } : {}),
+      ...(role === 'student' ? { matricNumber } : { teacherStatus: 'pending' }),
       mustChangePassword: false,
     });
     await user.save();
     await user.populate('school', 'name');
+
+    if (isAwaitingApproval(user)) {
+      return res.status(403).json({
+        ...APPROVAL_PENDING,
+        message: 'Account created. An admin must approve your teacher account before you can sign in.'
+      });
+    }
 
     const registrationRequirement = await getRegistrationRequirement(user);
     if (registrationRequirement.required) {
@@ -133,6 +154,10 @@ router.post('/login', async (req, res) => {
     const user = await User.findOne(lookup).populate('school', 'name');
     if (!user || !await user.comparePassword(password)) {
       return res.status(401).json({ message: 'Invalid email/matric number or password' });
+    }
+
+    if (isAwaitingApproval(user)) {
+      return res.status(403).json(APPROVAL_PENDING);
     }
 
     const registrationRequirement = await getRegistrationRequirement(user);
@@ -223,6 +248,76 @@ router.post('/guest-register', async (req, res) => {
   });
 });
 
+// SECURITY QUESTION — view or set your own.
+router.get('/security-question', auth, async (req, res) => {
+  try {
+    const record = await SecurityQuestion.findOne({ user: req.user._id });
+    res.json({ question: record?.question || null, options: QUESTIONS });
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load your security question' });
+  }
+});
+
+router.put('/security-question', auth, async (req, res) => {
+  try {
+    const { question, answer, currentPassword } = req.body;
+    if (req.user.role === 'admin') {
+      return res.status(400).json({ message: 'Admin accounts cannot use a security question' });
+    }
+    if (!QUESTIONS.includes(question)) {
+      return res.status(400).json({ message: 'Choose a question from the list' });
+    }
+    if (normalise(answer).length < 3) {
+      return res.status(400).json({ message: 'The answer must be at least 3 characters' });
+    }
+    // So someone using an unlocked phone cannot plant their own answer.
+    const user = await User.findById(req.user._id);
+    if (!currentPassword || !(await user.comparePassword(currentPassword))) {
+      return res.status(400).json({ message: 'Current password is incorrect' });
+    }
+    await saveQuestion(user._id, question, answer);
+    res.json({ message: 'Security question saved' });
+  } catch (error) {
+    console.error('Security question error:', error);
+    res.status(500).json({ message: 'Could not save your security question' });
+  }
+});
+
+// FORGOT PASSWORD — answer your security question.
+router.post('/recovery-question', async (req, res) => {
+  try {
+    const identifier = String(req.body.identifier || '').trim();
+    if (!identifier) {
+      return res.status(400).json({ message: 'Enter your email or matric number' });
+    }
+    res.json({ question: await questionFor(identifier) });
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load the question' });
+  }
+});
+
+router.post('/reset-password', async (req, res) => {
+  try {
+    const { identifier, answer, newPassword } = req.body;
+    if (!identifier || !answer || !newPassword) {
+      return res.status(400).json({ message: 'Enter your answer and a new password' });
+    }
+    if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword === '123456') {
+      return res.status(400).json({ message: 'Use at least 6 characters, and not 123456' });
+    }
+    if (!(await resetWithAnswer(identifier, answer, newPassword))) {
+      return res.status(400).json({
+        message: 'That did not work. Check your answer, or contact the admin. '
+          + 'After 5 wrong answers you have to wait 24 hours.'
+      });
+    }
+    res.json({ message: 'Password changed. You can now sign in.' });
+  } catch (error) {
+    console.error('Reset password error:', error);
+    res.status(500).json({ message: 'Could not reset the password' });
+  }
+});
+
 // CHANGE PASSWORD
 router.patch('/change-password', auth, async (req, res) => {
   try {
@@ -234,6 +329,10 @@ router.patch('/change-password', auth, async (req, res) => {
 
     if (newPassword.length < 6) {
       return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+
+    if (newPassword === currentPassword || newPassword === '123456') {
+      return res.status(400).json({ message: 'Choose a new password that is different and not 123456' });
     }
 
     const user = await User.findById(req.user._id);

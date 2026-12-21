@@ -59,6 +59,11 @@ function fmt(totalSeconds: number) {
   return h > 0 ? `${pad(h)}:${pad(m)}:${pad(sec)}` : `${pad(m)}:${pad(sec)}`;
 }
 
+/** Browsers reject keepalive requests over 64 KB, which would lose the flag too. */
+function keepAliveAnswers<T>(answers: T[]): T[] | undefined {
+  return JSON.stringify(answers).length < 30000 ? answers : undefined;
+}
+
 export default function ExamTakingScreen({ route, navigation }: Props) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -87,12 +92,23 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
   const [appConfig, setAppConfig] = useState<AppConfig | null>(null);
 
   const submittedRef = useRef(false);
+  const leavingRef = useRef(false);
   const attemptIdRef = useRef<string | null>(null);
   const deadlineRef = useRef<number | null>(null);
   const tokenRef = useRef<string | null>(null);
   const securityWarningsRef = useRef(0);
   const lastSecurityFlagAtRef = useRef(0);
   const securityFlaggingRef = useRef(false);
+  const answersRef = useRef<Record<string, { option?: number; text?: string }>>({});
+  const collectAnswers = useCallback(
+    () =>
+      Object.entries(answersRef.current).map(([questionId, a]) => ({
+        questionId,
+        selectedOption: a.option,
+        textAnswer: a.text,
+      })),
+    []
+  );
 
   /* ------------------------------------------------------------- bootstrap */
   // Lets bootstrap re-enter itself after recovering a payment, without making
@@ -137,6 +153,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
           restored[qid] = { ...restored[qid], text: a.textAnswer };
         }
       });
+      answersRef.current = restored;
       setAnswers(restored);
 
       // Timer continues from when the attempt actually started.
@@ -294,6 +311,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
         passed: res.passed,
         timeSpent: res.timeSpent,
         allowReview: res.allowReview,
+        pendingReview: res.pendingReview,
         attemptId: res.attemptId || attemptIdRef.current || undefined,
         examTitle: exam?.title,
       });
@@ -309,7 +327,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       setSubmitting(true);
 
       try {
-        const res = await attemptsApi.submit(id);
+        const res = await attemptsApi.submit(id, collectAnswers());
         openResult(res);
       } catch (e) {
         submittedRef.current = false;
@@ -337,7 +355,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${token}`,
         },
-        body: JSON.stringify({ reason }),
+        body: JSON.stringify({ reason, answers: keepAliveAnswers(collectAnswers()) }),
       });
     } catch {
       /* best-effort during page unload */
@@ -355,7 +373,7 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       securityFlaggingRef.current = true;
 
       try {
-        const res = await attemptsApi.flagSecurity(id, reason);
+        const res = await attemptsApi.flagSecurity(id, reason, collectAnswers());
         securityWarningsRef.current = res.warningCount;
         setSecurityWarnings(res.warningCount);
 
@@ -407,14 +425,49 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
     [dialog, doSubmit, openResult]
   );
 
+  /* ---------------------------------------------------------- answer saving */
+  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
+  // Saves the server has not confirmed yet, retried until they get through.
+  const unsavedRef = useRef(new Map<string, { selectedOption?: number; textAnswer?: string }>());
+
+  const persistAnswer = useCallback(
+    (questionId: string, payload: { selectedOption?: number; textAnswer?: string }) => {
+      const id = attemptIdRef.current;
+      if (!id) return;
+      unsavedRef.current.set(questionId, payload);
+      attemptsApi
+        .saveAnswer(id, { questionId, ...payload })
+        .then(() => {
+          // A newer change may have replaced this one while it was in flight.
+          if (unsavedRef.current.get(questionId) === payload) {
+            unsavedRef.current.delete(questionId);
+          }
+        })
+        .catch(() => {
+          /* Stays in unsavedRef; retried below and sent again with submit. */
+        });
+    },
+    []
+  );
+
+  useEffect(() => {
+    const retry = setInterval(() => {
+      if (submittedRef.current) return;
+      unsavedRef.current.forEach((payload, questionId) => persistAnswer(questionId, payload));
+    }, 10000);
+    return () => clearInterval(retry);
+  }, [persistAnswer]);
+
   /* ------------------------------------------------------------ safe mode */
+  const safeMode = !!exam?.settings?.safeMode;
+
   const reportViolation = useCallback(async (
     type: 'copy' | 'paste' | 'screenshot' | 'app-background' | 'print-screen'
   ) => {
     const id = attemptIdRef.current;
     if (!id || submittedRef.current) return;
     try {
-      const report = await attemptsApi.reportViolation(id, type);
+      const report = await attemptsApi.reportViolation(id, type, collectAnswers());
       if (report.submitted && report.result) {
         submittedRef.current = true;
         setSubmitting(true);
@@ -507,8 +560,50 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
   }, [remaining === null, doSubmit]);
 
   /* ------------------------------------------------------------ safe mode */
+  // Without safe mode: still ask before leaving, but never record a strike.
   useEffect(() => {
-    if (!attemptId) return;
+    if (!attemptId || safeMode) return;
+
+    const confirmExit = () => {
+      if (submittedRef.current || leavingRef.current) return false;
+      void (async () => {
+        const leave = await dialog.confirm(
+          'Leave the exam?',
+          'Your answers are saved, but the timer keeps running.',
+          { confirmLabel: 'Leave', cancelLabel: 'Stay', destructive: true }
+        );
+        if (leave) {
+          leavingRef.current = true; // lets the navigation through
+          // Last chance to send anything the server has not confirmed.
+          unsavedRef.current.forEach((payload, questionId) => persistAnswer(questionId, payload));
+          navigation.goBack();
+        }
+      })();
+      return true;
+    };
+    const warnBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (submittedRef.current) return;
+      event.preventDefault();
+      event.returnValue = '';
+    };
+
+    const sub = BackHandler.addEventListener('hardwareBackPress', confirmExit);
+    const unsub = navigation.addListener('beforeRemove', (e) => {
+      if (submittedRef.current || leavingRef.current || e.data.action.type === 'REPLACE') return;
+      e.preventDefault();
+      confirmExit();
+    });
+    if (typeof window !== 'undefined') window.addEventListener?.('beforeunload', warnBeforeUnload);
+
+    return () => {
+      sub.remove();
+      unsub();
+      if (typeof window !== 'undefined') window.removeEventListener?.('beforeunload', warnBeforeUnload);
+    };
+  }, [attemptId, dialog, navigation, persistAnswer, safeMode]);
+
+  useEffect(() => {
+    if (!attemptId || !safeMode) return;
 
     const flagExitAttempt = () => {
       if (submittedRef.current) return false;
@@ -527,10 +622,10 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       sub.remove();
       unsub();
     };
-  }, [attemptId, navigation, recordSecurityViolation]);
+  }, [attemptId, navigation, recordSecurityViolation, safeMode]);
 
   useEffect(() => {
-    if (!attemptId) return;
+    if (!attemptId || !safeMode) return;
 
     const appStateSub = AppState.addEventListener('change', (state) => {
       if (state === 'inactive' || state === 'background') {
@@ -585,11 +680,12 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
         window.removeEventListener('beforeunload', onBeforeUnload);
       }
     };
-  }, [attemptId, doSubmit, recordSecurityViolation, sendSecurityFlagKeepAlive]);
+  }, [attemptId, doSubmit, recordSecurityViolation, safeMode, sendSecurityFlagKeepAlive]);
 
   // Prevent native screenshots/recording while the exam screen is open and
   // block browser copy/paste, contextual menus, and common capture shortcuts.
   useEffect(() => {
+    if (!safeMode) return;
     if (Platform.OS !== 'web') {
       void preventScreenCaptureAsync('safe-exam').catch(() => undefined);
       void enableAppSwitcherProtectionAsync(1).catch(() => undefined);
@@ -621,29 +717,24 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
       document.removeEventListener('dragstart', restricted);
       document.removeEventListener('keydown', keydown);
     };
-  }, [recordSecurityViolation]);
+  }, [recordSecurityViolation, safeMode]);
 
-  /* ---------------------------------------------------------- answer saving */
-  const saveTimers = useRef<Record<string, ReturnType<typeof setTimeout>>>({});
-
-  const persistAnswer = useCallback(
-    (questionId: string, payload: { selectedOption?: number; textAnswer?: string }) => {
-      const id = attemptIdRef.current;
-      if (!id) return;
-      attemptsApi.saveAnswer(id, { questionId, ...payload }).catch(() => {
-        /* Answer stays in local state; retried on the next change/submit. */
-      });
-    },
-    []
-  );
+  const updateAnswer = (questionId: string, patch: { option?: number; text?: string }) => {
+    const next = {
+      ...answersRef.current,
+      [questionId]: { ...answersRef.current[questionId], ...patch },
+    };
+    answersRef.current = next;
+    setAnswers(next);
+  };
 
   const chooseOption = (questionId: string, optionIndex: number) => {
-    setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], option: optionIndex } }));
+    updateAnswer(questionId, { option: optionIndex });
     persistAnswer(questionId, { selectedOption: optionIndex });
   };
 
   const writeText = (questionId: string, text: string) => {
-    setAnswers((prev) => ({ ...prev, [questionId]: { ...prev[questionId], text } }));
+    updateAnswer(questionId, { text });
     clearTimeout(saveTimers.current[questionId]);
     saveTimers.current[questionId] = setTimeout(() => {
       persistAnswer(questionId, { textAnswer: text });

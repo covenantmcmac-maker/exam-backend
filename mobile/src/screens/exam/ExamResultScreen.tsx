@@ -31,6 +31,7 @@ export default function ExamResultScreen({ route, navigation }: Props) {
     examTitle,
     allowReview,
     attemptId,
+    pendingReview,
   } = route.params;
   const { isTeacher } = useAuth();
 
@@ -46,7 +47,7 @@ export default function ExamResultScreen({ route, navigation }: Props) {
   return (
     <SafeAreaView style={styles.safe}>
       <ScrollView contentContainerStyle={styles.scroll}>
-        {showResults ? (
+        {showResults && !pendingReview ? (
           <>
             <View
               style={[
@@ -90,8 +91,9 @@ export default function ExamResultScreen({ route, navigation }: Props) {
 
             <Card style={styles.detailCard}>
               <Text style={styles.hiddenNote}>
-                Your teacher has chosen not to release scores immediately. You&apos;ll be able to
-                see your result once it is published.
+                {pendingReview
+                  ? 'Your essay answers need to be marked by your teacher. Check My results later for your score.'
+                  : "Your teacher has chosen not to release scores immediately. You'll be able to see your result once it is published."}
               </Text>
               <Divider />
               <Row label="Time taken" value={fmtTime(timeSpent)} />

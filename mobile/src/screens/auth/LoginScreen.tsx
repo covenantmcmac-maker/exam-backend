@@ -140,22 +140,7 @@ export default function LoginScreen({ navigation }: Props) {
     }
   };
 
-  const onForgotPassword = async () => {
-    const action = await dialog.choose<'whatsapp' | 'email'>(
-      'Forgot password?',
-      'Contact the admin to reset your password to 123456, then sign in and choose a new one.',
-      [
-        { label: 'WhatsApp admin', value: 'whatsapp' },
-        { label: 'Email admin', value: 'email' },
-      ]
-    );
-
-    if (action === 'whatsapp') {
-      await Linking.openURL('https://wa.me/2348106318820');
-    } else if (action === 'email') {
-      await Linking.openURL('mailto:covenantmcmac@gmail.com');
-    }
-  };
+  const onForgotPassword = () => navigation.navigate('ForgotPassword');
 
   const startRegistrationPayment = async () => {
     if (!paymentToken) return;
@@ -322,6 +307,12 @@ export default function LoginScreen({ navigation }: Props) {
           >
             <Text style={styles.footerText}>
               Don&apos;t have an account? <Text style={styles.link}>Register</Text>
+            </Text>
+          </Pressable>
+
+          <Pressable style={styles.footerLink} onPress={() => navigation.navigate('About')}>
+            <Text style={styles.footerText}>
+              <Text style={styles.link}>About this app</Text>
             </Text>
           </Pressable>
         </ScrollView>

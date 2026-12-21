@@ -22,9 +22,24 @@ import type {
   SubmitResult,
   User,
   VerifyPaymentResult,
+  MarkingSheet,
+  QuestionStat,
 } from './types';
 
 /* ----------------------------------------------------------------- config */
+
+export interface AnswerPayload {
+  questionId: string;
+  selectedOption?: number;
+  textAnswer?: string;
+}
+
+export interface StudentCredential {
+  name: string;
+  email: string;
+  matricNumber: string;
+  temporaryPassword: string;
+}
 
 export const configApi = {
   get: () => request<AppConfig>('/api/config', { auth: false }),
@@ -39,6 +54,29 @@ interface AuthResponse {
 }
 
 export const authApi = {
+  securityQuestion: () =>
+    request<{ question: string | null; options: string[] }>('/api/auth/security-question'),
+
+  saveSecurityQuestion: (question: string, answer: string, currentPassword: string) =>
+    request<{ message: string }>('/api/auth/security-question', {
+      method: 'PUT',
+      body: { question, answer, currentPassword },
+    }),
+
+  recoveryQuestion: (identifier: string) =>
+    request<{ question: string }>('/api/auth/recovery-question', {
+      method: 'POST',
+      body: { identifier },
+      auth: false,
+    }),
+
+  resetPassword: (identifier: string, answer: string, newPassword: string) =>
+    request<{ message: string }>('/api/auth/reset-password', {
+      method: 'POST',
+      body: { identifier, answer, newPassword },
+      auth: false,
+    }),
+
   login: (identifier: string, password: string) =>
     request<AuthResponse>('/api/auth/login', {
       method: 'POST',
@@ -111,7 +149,7 @@ export const examsApi = {
     }),
 
   stats: (id: string) =>
-    request<{ exam: Exam; attempts: ExamAttempt[]; stats: ExamStats }>(
+    request<{ exam: Exam; attempts: ExamAttempt[]; stats: ExamStats; questionStats?: QuestionStat[] }>(
       `/api/exams/${id}/stats`
     ),
 
@@ -293,24 +331,35 @@ export const attemptsApi = {
       body: payload,
     }),
 
-  submit: (attemptId: string) =>
-    request<SubmitResult>(`/api/attempts/${attemptId}/submit`, { method: 'POST' }),
+  /** Sends every answer too, so a failed autosave cannot lose one. */
+  submit: (attemptId: string, answers?: AnswerPayload[]) =>
+    request<SubmitResult>(`/api/attempts/${attemptId}/submit`, {
+      method: 'POST',
+      body: { answers },
+    }),
 
-  reportViolation: (attemptId: string, type: 'copy' | 'paste' | 'screenshot' | 'app-background' | 'print-screen') =>
+  reportViolation: (
+    attemptId: string,
+    type: 'copy' | 'paste' | 'screenshot' | 'app-background' | 'print-screen',
+    answers?: AnswerPayload[]
+  ) =>
     request<{ message: string; violationCount: number; submitted: boolean; result?: SubmitResult }>(
       `/api/attempts/${attemptId}/violation`,
-      { method: 'POST', body: { type } }
+      { method: 'POST', body: { type, answers } }
     ),
-  flagSecurity: (attemptId: string, reason: string) =>
+  flagSecurity: (attemptId: string, reason: string, answers?: AnswerPayload[]) =>
     request<SecurityFlagResult>(`/api/attempts/${attemptId}/security-flag`, {
       method: 'POST',
-      body: { reason },
+      body: { reason, answers },
     }),
 
   myAttempts: () => request<ExamAttempt[]>('/api/attempts/my-attempts'),
 
   review: (attemptId: string) =>
     request<ExamReview>(`/api/attempts/${attemptId}/review`),
+
+  marking: (attemptId: string) =>
+    request<MarkingSheet>(`/api/attempts/${attemptId}/marking`),
 
   grade: (attemptId: string, grades: { questionId: string; pointsEarned: number }[]) =>
     request<{ message: string; attempt: ExamAttempt }>(`/api/attempts/${attemptId}/grade`, {
@@ -468,15 +517,25 @@ export const adminApi = {
       body: { isPaid },
     }),
 
+  approveTeacher: (id: string) =>
+    request<{ message: string }>(`/api/admin/users/${id}/approve-teacher`, { method: 'PATCH' }),
+
   resetUserPassword: (id: string) =>
-    request<{ message: string; user: User }>(`/api/admin/users/${id}/reset-password`, {
+    request<{ message: string; temporaryPassword: string; user: User }>(`/api/admin/users/${id}/reset-password`, {
       method: 'POST',
     }),
 
-  resetAllStudentPasswords: () =>
-    request<{ message: string; resetCount: number }>('/api/admin/users/reset-passwords', {
+  /** One small batch; the caller loops until `total` is reached. */
+  resetStudentPasswords: (offset: number, limit = 10) =>
+    request<{
+      message: string;
+      resetCount: number;
+      total: number;
+      credentials: StudentCredential[];
+    }>('/api/admin/users/reset-passwords', {
       method: 'POST',
-      body: { confirm: true },
+      body: { confirm: true, offset, limit },
+      timeoutMs: 60000,
     }),
 
   removeUser: (id: string) =>
