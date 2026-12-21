@@ -57,7 +57,7 @@ Do **not** include a trailing `/api` — the endpoint helpers add it.
 `server.js` only allows these origins:
 
 ```js
-origin: ['http://localhost:3000', 'https://macmultimediaexams.netlify.app']
+origin: ['http://localhost:3000', 'https://macmultimediaexam.netlify.app']
 ```
 
 **Native Android/iOS builds are unaffected** — they don't send an `Origin`
@@ -75,9 +75,11 @@ development, add `http://localhost:8081` too.
 ## What's in the app
 
 **Everyone**
-- Email/password login and registration (student or teacher)
+- Email/password login and registration (student or teacher) with school selection
+- Students must register a matric number and can sign in with email or matric number
+- Existing students and teachers complete any missing school/matric details on sign-in; their accounts are retained
 - Session persisted with AsyncStorage; auto-logout on a 401
-- Guest exam entry — join with just an access code, name, and email
+- Students join exams with an access code after signing in
 
 **Students**
 - Home with join-by-code, plus average/best/attempts stats
@@ -91,11 +93,12 @@ development, add `http://localhost:8081` too.
 - Exam builder: pick questions from the bank, set duration, pass mark,
   attempts, shuffle, and result visibility
 - Question bank: search, filter by difficulty, multi-select bulk delete
-- Per-exam statistics with every submission, plus delete-attempt to allow a retake
+- Per-exam statistics with searchable student submissions, plus delete-attempt to allow a retake
 
 **Admins**
 - Everything a teacher can do, plus a panel with platform stats, user
-  management (change role, delete), and global exam/attempt moderation
+  management (change role, delete), school list management, and global
+  exam/attempt moderation
 
 ---
 

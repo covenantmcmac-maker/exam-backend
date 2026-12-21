@@ -1,27 +1,60 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
-// Check if user is logged in
-const auth = async (req, res, next) => {
+async function resolveUserFromAuthHeader(req) {
+  const token = req.header('Authorization')?.replace('Bearer ', '');
+  if (!token) return { token: null, user: null, error: null, decoded: null };
+
   try {
-    const token = req.header('Authorization')?.replace('Bearer ', '');
+    const decoded = jwt.verify(token, process.env.JWT_SECRET);
+    const user = await User.findById(decoded.id).select('-password');
+    if (!user) {
+      return { token, user: null, error: 'User not found', decoded };
+    }
+    return { token, user, error: null, decoded };
+  } catch {
+    return { token, user: null, error: 'Token is not valid', decoded: null };
+  }
+}
+
+function isProfileComplete(user) {
+  if (user.role === 'admin') return true;
+  if (!user.school) return false;
+  return user.role !== 'student' || Boolean(user.matricNumber?.trim());
+}
+
+function createAuth({ allowIncomplete = false } = {}) {
+  return async (req, res, next) => {
+    const { token, user, error, decoded } = await resolveUserFromAuthHeader(req);
 
     if (!token) {
       return res.status(401).json({ message: 'No token, access denied' });
     }
-
-    const decoded = jwt.verify(token, process.env.JWT_SECRET);
-
-    const user = await User.findById(decoded.id).select('-password');
     if (!user) {
-      return res.status(401).json({ message: 'User not found' });
+      return res.status(401).json({ message: error || 'Token is not valid' });
+    }
+
+    const guestSession = decoded?.guestSession === true;
+    if (!allowIncomplete && !guestSession && !isProfileComplete(user)) {
+      return res.status(403).json({
+        code: 'PROFILE_COMPLETION_REQUIRED',
+        message: 'Complete your profile details before continuing'
+      });
     }
 
     req.user = user;
+    req.isGuestSession = guestSession;
     next();
-  } catch (error) {
-    res.status(401).json({ message: 'Token is not valid' });
-  }
+  };
+}
+
+const auth = createAuth();
+const authAllowIncomplete = createAuth({ allowIncomplete: true });
+
+const optionalAuth = async (req, res, next) => {
+  const { user } = await resolveUserFromAuthHeader(req);
+  if (user) req.user = user;
+  next();
 };
 
 // Check if user has required role
@@ -36,4 +69,4 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { auth, authorize };
+module.exports = { auth, authAllowIncomplete, optionalAuth, authorize, isProfileComplete };
