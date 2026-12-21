@@ -3,7 +3,13 @@ const jwt = require('jsonwebtoken');
 const mongoose = require('mongoose');
 const User = require('../models/User');
 const School = require('../models/School');
-const { auth, authAllowIncomplete, isProfileComplete } = require('../middleware/auth');
+const {
+  auth,
+  authAllowIncomplete,
+  isProfileComplete,
+  isAwaitingApproval,
+  APPROVAL_PENDING,
+} = require('../middleware/auth');
 const {
   buildRegistrationPaymentRequiredPayload,
   getRegistrationRequirement,
@@ -79,11 +85,18 @@ router.post('/register', async (req, res) => {
       password,
       role,
       school: school._id,
-      ...(role === 'student' ? { matricNumber } : {}),
+      ...(role === 'student' ? { matricNumber } : { teacherStatus: 'pending' }),
       mustChangePassword: false,
     });
     await user.save();
     await user.populate('school', 'name');
+
+    if (isAwaitingApproval(user)) {
+      return res.status(403).json({
+        ...APPROVAL_PENDING,
+        message: 'Account created. An admin must approve your teacher account before you can sign in.'
+      });
+    }
 
     const registrationRequirement = await getRegistrationRequirement(user);
     if (registrationRequirement.required) {
@@ -133,6 +146,10 @@ router.post('/login', async (req, res) => {
     const user = await User.findOne(lookup).populate('school', 'name');
     if (!user || !await user.comparePassword(password)) {
       return res.status(401).json({ message: 'Invalid email/matric number or password' });
+    }
+
+    if (isAwaitingApproval(user)) {
+      return res.status(403).json(APPROVAL_PENDING);
     }
 
     const registrationRequirement = await getRegistrationRequirement(user);
@@ -234,6 +251,10 @@ router.patch('/change-password', auth, async (req, res) => {
 
     if (newPassword.length < 6) {
       return res.status(400).json({ message: 'New password must be at least 6 characters' });
+    }
+
+    if (newPassword === currentPassword || newPassword === '123456') {
+      return res.status(400).json({ message: 'Choose a new password that is different and not 123456' });
     }
 
     const user = await User.findById(req.user._id);

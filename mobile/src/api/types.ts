@@ -142,6 +142,8 @@ export interface User {
   /** Subscription flag kept in sync with accessType by the admin endpoints. */
   isPaid?: boolean;
   mustChangePassword?: boolean;
+  /** 'pending' until an admin approves a self-registered teacher. */
+  teacherStatus?: 'pending' | 'approved';
   createdAt?: string;
 }
 

@@ -6,7 +6,7 @@ const Question = require('../models/Question');
 const Payment = require('../models/Payment');
 const School = require('../models/School');
 const { auth, authorize } = require('../middleware/auth');
-const { DEFAULT_PASSWORD, setUserPassword } = require('../services/account-security');
+const { generateTemporaryPassword, setUserPassword } = require('../services/account-security');
 const { getPlatformConfig, sanitizePlatformConfig, updatePlatformConfig } = require('../services/platform-config');
 
 // ========================
@@ -84,6 +84,7 @@ router.patch('/schools/:id', auth, authorize('admin'), async (req, res) => {
 router.get('/stats', auth, authorize('admin'), async (req, res) => {
   try {
     const totalUsers = await User.countDocuments();
+    const pendingTeachers = await User.countDocuments({ role: 'teacher', teacherStatus: 'pending' });
     const totalTeachers = await User.countDocuments({ role: 'teacher' });
     const totalStudents = await User.countDocuments({ role: 'student' });
     const totalAdmins = await User.countDocuments({ role: 'admin' });
@@ -130,6 +131,7 @@ router.get('/stats', auth, authorize('admin'), async (req, res) => {
 
     res.json({
       totalUsers,
+      pendingTeachers,
       totalTeachers,
       totalStudents,
       totalAdmins,
@@ -255,7 +257,7 @@ router.get('/users', auth, authorize('admin'), async (req, res) => {
 });
 
 // ========================
-// CREATE USER (admin-created accounts default to 123456)
+// CREATE USER (with a one-time temporary password)
 // ========================
 router.post('/users', auth, authorize('admin'), async (req, res) => {
   try {
@@ -275,17 +277,19 @@ router.post('/users', auth, authorize('admin'), async (req, res) => {
       return res.status(400).json({ message: 'Email already exists' });
     }
 
+    const temporaryPassword = generateTemporaryPassword();
     const user = new User({
       name: String(name).trim(),
       email: normalizedEmail,
       role,
-      password: DEFAULT_PASSWORD,
+      password: temporaryPassword,
       mustChangePassword: true,
     });
     await user.save();
 
     res.status(201).json({
-      message: `Account created. The default password is ${DEFAULT_PASSWORD}.`,
+      message: `Account created. Temporary password: ${temporaryPassword}`,
+      temporaryPassword,
       user: {
         id: user._id,
         name: user.name,
@@ -317,7 +321,8 @@ router.patch('/users/:id/role', auth, authorize('admin'), async (req, res) => {
 
     const user = await User.findByIdAndUpdate(
       req.params.id,
-      { role },
+      // An admin choosing the role is itself an approval.
+      { role, teacherStatus: 'approved' },
       { new: true }
     ).select('-password');
 
@@ -328,6 +333,24 @@ router.patch('/users/:id/role', auth, authorize('admin'), async (req, res) => {
     res.json({ message: `User role changed to ${role}`, user });
   } catch (error) {
     res.status(500).json({ message: 'Error updating user' });
+  }
+});
+
+// ========================
+// APPROVE A SELF-REGISTERED TEACHER
+// ========================
+router.patch('/users/:id/approve-teacher', auth, authorize('admin'), async (req, res) => {
+  try {
+    const user = await User.findById(req.params.id);
+    if (!user || user.role !== 'teacher') {
+      return res.status(404).json({ message: 'Teacher not found' });
+    }
+    user.teacherStatus = 'approved';
+    await user.save();
+    res.json({ message: `${user.name} can now sign in as a teacher` });
+  } catch (error) {
+    console.error('Approve teacher error:', error);
+    res.status(500).json({ message: 'Error approving teacher' });
   }
 });
 
@@ -401,10 +424,12 @@ router.post('/users/:id/reset-password', auth, authorize('admin'), async (req, r
       return res.status(404).json({ message: 'User not found' });
     }
 
-    await setUserPassword(user, DEFAULT_PASSWORD, { mustChangePassword: true });
+    const temporaryPassword = generateTemporaryPassword();
+    await setUserPassword(user, temporaryPassword, { mustChangePassword: true });
 
     res.json({
-      message: `Password reset to ${DEFAULT_PASSWORD}`,
+      message: `Temporary password for ${user.name}: ${temporaryPassword}`,
+      temporaryPassword,
       user: {
         id: user._id,
         name: user.name,
@@ -428,17 +453,35 @@ router.post('/users/reset-passwords', auth, authorize('admin'), async (req, res)
       return res.status(400).json({ message: 'Confirmation is required' });
     }
 
-    const students = await User.find({ role: 'student' });
-    let resetCount = 0;
+    // Done in small batches so each response (which carries the only copy of
+    // the new passwords) arrives well before any timeout. An outdated app that
+    // sends no batch size is refused rather than allowed to discard them.
+    const limit = Number(req.body.limit);
+    const offset = Number(req.body.offset) || 0;
+    if (!Number.isInteger(limit) || limit < 1 || limit > 25 || !Number.isInteger(offset) || offset < 0) {
+      return res.status(400).json({ message: 'Refresh the app to update it, then try the reset again' });
+    }
+
+    const total = await User.countDocuments({ role: 'student' });
+    const students = await User.find({ role: 'student' }).sort({ _id: 1 }).skip(offset).limit(limit);
+    const credentials = [];
 
     for (const user of students) {
-      await setUserPassword(user, DEFAULT_PASSWORD, { mustChangePassword: true });
-      resetCount += 1;
+      const temporaryPassword = generateTemporaryPassword();
+      await setUserPassword(user, temporaryPassword, { mustChangePassword: true });
+      credentials.push({
+        name: user.name,
+        email: user.email,
+        matricNumber: user.matricNumber || '',
+        temporaryPassword,
+      });
     }
 
     res.json({
-      message: `Reset ${resetCount} student password${resetCount === 1 ? '' : 's'} to ${DEFAULT_PASSWORD}`,
-      resetCount,
+      message: `Reset ${credentials.length} student password${credentials.length === 1 ? '' : 's'}`,
+      resetCount: credentials.length,
+      total,
+      credentials,
     });
   } catch (error) {
     console.error('Admin bulk reset passwords error:', error);

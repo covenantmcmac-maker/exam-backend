@@ -344,9 +344,9 @@ const server = http.createServer((req, res) => {
       if (!authed) return send(res, 401, { message: 'No token, access denied' });
       const user = users.find((u) => u._id === resetOneMatch[1]);
       if (!user) return send(res, 404, { message: 'User not found' });
-      credentials.set(user.email, '123456');
+      credentials.set(user.email, 'temp-pass');
       user.mustChangePassword = true;
-      return send(res, 200, { message: 'Password reset to 123456', user });
+      return send(res, 200, { message: 'Temporary password: temp-pass', temporaryPassword: 'temp-pass', user });
     }
 
     const needsAuth = new Set([
@@ -877,7 +877,7 @@ const server = http.createServer((req, res) => {
           role: body.role || 'student',
           mustChangePassword: true,
         };
-        return send(res, 201, { message: 'Account created. The default password is 123456.', user: created });
+        return send(res, 201, { message: 'Account created. Temporary password: temp-pass', user: created });
       }
 
       case 'POST /api/admin/users/reset-passwords':
@@ -886,9 +886,17 @@ const server = http.createServer((req, res) => {
         }
         student.mustChangePassword = true;
         existingStudent.mustChangePassword = true;
-        credentials.set(student.email, '123456');
-        credentials.set(existingStudent.email, '123456');
-        return send(res, 200, { message: 'Reset 2 student passwords to 123456', resetCount: 2 });
+        credentials.set(student.email, 'temp-one');
+        credentials.set(existingStudent.email, 'temp-two');
+        return send(res, 200, {
+          message: 'Reset 2 student passwords',
+          resetCount: 2,
+          total: 2,
+          credentials: [
+            { name: student.name, email: student.email, matricNumber: '', temporaryPassword: 'temp-one' },
+            { name: existingStudent.name, email: existingStudent.email, matricNumber: '', temporaryPassword: 'temp-two' },
+          ],
+        });
 
       case 'GET /api/admin/past-questions':
         return send(res, 200, { questions: [pastQuestion], total: 1, pages: 1 });

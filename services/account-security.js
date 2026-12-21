@@ -1,4 +1,14 @@
-const DEFAULT_PASSWORD = '123456';
+const crypto = require('crypto');
+
+// No look-alike characters (0/o, 1/l/i): admins read these out to students.
+const PASSWORD_ALPHABET = 'abcdefghjkmnpqrstuvwxyz23456789';
+
+function generateTemporaryPassword(length = 8) {
+  return Array.from(
+    { length },
+    () => PASSWORD_ALPHABET[crypto.randomInt(PASSWORD_ALPHABET.length)]
+  ).join('');
+}
 
 function markPasswordModified(user) {
   if (!user) return;
@@ -22,7 +32,7 @@ async function setUserPassword(user, password, { mustChangePassword } = {}) {
 }
 
 module.exports = {
-  DEFAULT_PASSWORD,
+  generateTemporaryPassword,
   markPasswordModified,
   setUserPassword,
 };

@@ -10,6 +10,7 @@ const {
   requireExamAvailability,
 } = require('../services/exam-access');
 const paystack = require('../services/paystack');
+const { hasPassed } = require('../services/pass-mark');
 const crypto = require('crypto');
 
 // CREATE EXAM
@@ -422,7 +423,7 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
       stats.highestScore = Math.max(...scores);
       stats.lowestScore = Math.min(...scores);
       const passedCount = attempts.filter(
-        a => (a.percentage || 0) >= (exam.settings.passingMarks || 50)
+        a => hasPassed(exam, a.percentage)
       ).length;
       stats.passRate = (passedCount / attempts.length) * 100;
     }

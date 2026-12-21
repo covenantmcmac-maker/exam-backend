@@ -143,7 +143,7 @@ export default function LoginScreen({ navigation }: Props) {
   const onForgotPassword = async () => {
     const action = await dialog.choose<'whatsapp' | 'email'>(
       'Forgot password?',
-      'Contact the admin to reset your password to 123456, then sign in and choose a new one.',
+      'Contact the admin for a temporary password, then sign in and choose a new one.',
       [
         { label: 'WhatsApp admin', value: 'whatsapp' },
         { label: 'Email admin', value: 'email' },

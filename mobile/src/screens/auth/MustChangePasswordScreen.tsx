@@ -21,7 +21,7 @@ export default function MustChangePasswordScreen() {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const dialog = useDialog();
   const { refresh, logout } = useAuth();
-  const [currentPassword, setCurrentPassword] = useState('123456');
+  const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -36,8 +36,8 @@ export default function MustChangePasswordScreen() {
       setError('New password must be at least 6 characters.');
       return;
     }
-    if (newPassword === '123456') {
-      setError('Please choose a new password, not 123456.');
+    if (newPassword === '123456' || newPassword === currentPassword) {
+      setError('Please choose a new password, different from the temporary one.');
       return;
     }
     if (newPassword !== confirmPassword) {
@@ -67,7 +67,7 @@ export default function MustChangePasswordScreen() {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <Text style={styles.title}>Set your own password</Text>
           <Text style={styles.subtitle}>
-            Your account was created or reset with the default password 123456. Change it now
+            Your account was created or reset with a temporary password. Change it now
             before continuing.
           </Text>
 
@@ -80,7 +80,7 @@ export default function MustChangePasswordScreen() {
               secureTextEntry
               autoCapitalize="none"
               autoCorrect={false}
-              hint="Usually 123456"
+              hint="The temporary password you signed in with"
             />
             <Field
               label="New password"

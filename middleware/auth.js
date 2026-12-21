@@ -23,6 +23,15 @@ function isProfileComplete(user) {
   return user.role !== 'student' || Boolean(user.matricNumber?.trim());
 }
 
+function isAwaitingApproval(user) {
+  return user?.role === 'teacher' && user.teacherStatus === 'pending';
+}
+
+const APPROVAL_PENDING = {
+  code: 'TEACHER_APPROVAL_PENDING',
+  message: 'Your teacher account is waiting for admin approval. You can sign in once it is approved.'
+};
+
 function createAuth({ allowIncomplete = false } = {}) {
   return async (req, res, next) => {
     const { token, user, error, decoded } = await resolveUserFromAuthHeader(req);
@@ -32,6 +41,10 @@ function createAuth({ allowIncomplete = false } = {}) {
     }
     if (!user) {
       return res.status(401).json({ message: error || 'Token is not valid' });
+    }
+
+    if (isAwaitingApproval(user)) {
+      return res.status(403).json(APPROVAL_PENDING);
     }
 
     const guestSession = decoded?.guestSession === true;
@@ -53,7 +66,7 @@ const authAllowIncomplete = createAuth({ allowIncomplete: true });
 
 const optionalAuth = async (req, res, next) => {
   const { user } = await resolveUserFromAuthHeader(req);
-  if (user) req.user = user;
+  if (user && !isAwaitingApproval(user)) req.user = user;
   next();
 };
 
@@ -69,4 +82,4 @@ const authorize = (...roles) => {
   };
 };
 
-module.exports = { auth, authAllowIncomplete, optionalAuth, authorize, isProfileComplete };
+module.exports = { auth, authAllowIncomplete, optionalAuth, authorize, isProfileComplete, isAwaitingApproval, APPROVAL_PENDING };

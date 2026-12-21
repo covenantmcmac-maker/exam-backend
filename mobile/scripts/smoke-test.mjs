@@ -555,14 +555,14 @@ try {
     singleReset.user._id === 'u_student' && singleReset.user.mustChangePassword === true
   );
 
-  const bulkReset = await adminApi.resetAllStudentPasswords();
+  const bulkReset = await adminApi.resetStudentPasswords(0);
   check('admin can bulk reset all student passwords', bulkReset.resetCount === 2);
 
   const teacherStillWorks = await authApi.login('teacher@example.com', 'secret');
   check('bulk reset excludes teachers/admins', teacherStillWorks.user.role === 'teacher');
 
-  const studentWithDefault = await authApi.login('student@example.com', '123456');
-  check('reset student logs in with 123456 and mustChangePassword', studentWithDefault.user.mustChangePassword === true);
+  const studentWithDefault = await authApi.login('student@example.com', 'temp-one');
+  check('reset student logs in with a temporary password and mustChangePassword', studentWithDefault.user.mustChangePassword === true);
 
   const subscription = await adminApi.changeSubscription('u_student', true);
   check('admin can mark a user paid', subscription.user.isPaid === true);

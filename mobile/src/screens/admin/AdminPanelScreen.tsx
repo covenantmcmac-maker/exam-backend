@@ -10,7 +10,7 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useNavigation } from '@react-navigation/native';
 import { Badge, Button, Card, Field, Loading, StatTile } from '../../components/ui';
-import { adminApi, AdminPastStats } from '../../api/endpoints';
+import { adminApi, AdminPastStats, type StudentCredential } from '../../api/endpoints';
 import type { AdminUserSort } from '../../api/endpoints';
 import { formatFee } from '../../utils/payments';
 import { buildCsv, downloadCsv } from '../../utils/csv';
@@ -60,6 +60,23 @@ const makeRoleTint = (colors: Colors): Record<string, { fg: string; bg: string }
   student: { fg: colors.success, bg: colors.successLight },
 });
 
+/** Names are user-typed, so stop spreadsheet apps treating them as formulas. */
+const asText = (value: string) => (/^[=+\-@\t\r]/.test(value) ? `'${value}` : value);
+
+function downloadPasswordList(list: StudentCredential[]): boolean {
+  try {
+    return downloadCsv(
+      'student-temporary-passwords.csv',
+      buildCsv(
+        ['Name', 'Email', 'Matric number', 'Temporary password'],
+        list.map((c) => [c.name, c.email, c.matricNumber, c.temporaryPassword].map(asText))
+      )
+    );
+  } catch {
+    return false; // the caller then shows the passwords on screen
+  }
+}
+
 export default function AdminPanelScreen() {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
@@ -99,6 +116,8 @@ export default function AdminPanelScreen() {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [resetBusy, setResetBusy] = useState(false);
+  // The only copy of freshly generated passwords, kept until the panel closes.
+  const [resetList, setResetList] = useState<StudentCredential[]>([]);
 
   // Past Qs admin state
   const [pastQuestions, setPastQuestions] = useState<Question[]>([]);
@@ -294,7 +313,7 @@ export default function AdminPanelScreen() {
     if (!next) return;
     try {
       await adminApi.changeRole(id, next);
-      setUsers((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, role: next } : x)));
+      setUsers((prev) => prev.map((x) => ((x._id || x.id) === id ? { ...x, role: next, teacherStatus: 'approved' } : x)));
       setStats((previous: (AdminStats & any) | null) => {
         if (!previous) return previous;
         const countKey = (role: Role) => role === 'student'
@@ -551,7 +570,7 @@ export default function AdminPanelScreen() {
     if (!id) return;
     const ok = await dialog.confirm(
       'Reset password?',
-      `Reset ${u.name}'s password to 123456? They will be required to change it on next sign-in.`,
+      `Give ${u.name} a new temporary password? They will be required to change it on next sign-in.`,
       { confirmLabel: 'Reset', destructive: true }
     );
     if (!ok) return;
@@ -572,22 +591,70 @@ export default function AdminPanelScreen() {
     const totalStudents = stats?.totalStudents ?? users.filter((u) => u.role === 'student').length;
     const ok = await dialog.confirm(
       'Reset all student passwords?',
-      `This will reset all ${totalStudents} student accounts to 123456 across every page and search result — not only the ${users.length} user(s) currently loaded. Are you sure?`,
+      `This gives all ${totalStudents} student accounts a new temporary password, across every page and search result — not only the ${users.length} user(s) currently loaded. A list of the passwords will download; you must share each one with its student. Are you sure?`,
       { confirmLabel: 'Reset all', destructive: true }
     );
     if (!ok) return;
 
     setResetBusy(true);
+    const done: StudentCredential[] = [];
+    let failure: string | null = null;
     try {
-      const res = await adminApi.resetAllStudentPasswords();
+      for (let offset = 0; ; ) {
+        const res = await adminApi.resetStudentPasswords(offset);
+        done.push(...res.credentials);
+        setResetList([...done]);
+        offset += res.resetCount;
+        if (res.resetCount === 0 || offset >= res.total) break;
+      }
       setUsers((prev) =>
         prev.map((u) => (u.role === 'student' ? { ...u, mustChangePassword: true } : u))
       );
-      await dialog.notify('Student passwords reset', res.message);
     } catch (e) {
-      void dialog.notify('Error', e instanceof Error ? e.message : 'Bulk reset failed.');
+      failure = e instanceof Error ? e.message : 'Bulk reset failed.';
     } finally {
       setResetBusy(false);
+    }
+
+    // Even after a failure, hand over every password that was already changed.
+    const count = `${done.length} password${done.length === 1 ? '' : 's'} reset.`;
+    const saved = done.length > 0 && downloadPasswordList(done);
+    await dialog.notify(
+      failure ? 'Reset stopped early' : 'Student passwords reset',
+      [
+        failure,
+        count,
+        saved ? 'The password list has been downloaded.' : null,
+        !saved && done.length > 0
+          ? done.map((c) => `${c.matricNumber || c.email}: ${c.temporaryPassword}`).join('\n')
+          : null,
+      ]
+        .filter(Boolean)
+        .join('\n\n')
+    );
+  };
+
+  const approveTeacher = async (u: User) => {
+    const id = u._id || u.id;
+    if (!id) return;
+    const ok = await dialog.confirm(
+      'Approve teacher?',
+      `${u.name} (${u.email}) will be able to sign in and create exams.`,
+      { confirmLabel: 'Approve' }
+    );
+    if (!ok) return;
+    try {
+      await adminApi.approveTeacher(id);
+      setUsers((prev) =>
+        prev.map((x) => ((x._id || x.id) === id ? { ...x, teacherStatus: 'approved' } : x))
+      );
+      setStats((previous: (AdminStats & any) | null) =>
+        previous
+          ? { ...previous, pendingTeachers: Math.max(0, (previous.pendingTeachers || 0) - 1) }
+          : previous
+      );
+    } catch (e) {
+      void dialog.notify('Error', e instanceof Error ? e.message : 'Approval failed.');
     }
   };
 
@@ -860,21 +927,34 @@ export default function AdminPanelScreen() {
             <Card style={styles.dangerCard}>
               <Text style={styles.cardTitle}>Danger zone</Text>
               <Text style={styles.sub}>
-                Reset all student passwords to 123456 so old guest-code users can sign in again.
+                Give every student a new temporary password, downloaded as a list for you to share.
               </Text>
               <Text style={styles.sectionNote}>
                 This affects all {stats?.totalStudents ?? 0} student account(s) across every page and
                 search result, not only the loaded list. Teachers and admins are excluded.
               </Text>
               <Button
-                title="Reset all student passwords to 123456"
+                title="Reset all student passwords"
                 variant="danger"
                 loading={resetBusy}
                 onPress={() => void resetAllStudentPasswords()}
               />
+              {resetList.length > 0 && !resetBusy && (
+                <Button
+                  title={`Download password list again (${resetList.length})`}
+                  variant="secondary"
+                  onPress={() => downloadPasswordList(resetList)}
+                />
+              )}
             </Card>
 
             <Text style={styles.sectionLabel}>User directory</Text>
+            {!!(stats as any)?.pendingTeachers && (
+              <Text style={styles.resetNote}>
+                {(stats as any).pendingTeachers} teacher account(s) waiting for approval — sort by
+                newest to find them.
+              </Text>
+            )}
             <Field value={search} onChangeText={setSearch} placeholder="Search all users…" />
             <View style={styles.userSortRow}>
               <Text style={styles.userSortLabel}>Sort</Text>
@@ -916,6 +996,9 @@ export default function AdminPanelScreen() {
                     <View style={{ flex: 1 }}>
                       <Text style={styles.name}>{u.name} {isMe ? '(you)' : ''}</Text>
                       <Text style={styles.sub}>{u.email}</Text>
+                      {u.role === 'teacher' && u.teacherStatus === 'pending' && (
+                        <Text style={styles.resetNote}>Waiting for teacher approval</Text>
+                      )}
                       {u.mustChangePassword && (
                         <Text style={styles.resetNote}>Must change password on next sign-in</Text>
                       )}
@@ -929,6 +1012,9 @@ export default function AdminPanelScreen() {
                       />
                     </View>
                   </View>
+                  {u.role === 'teacher' && u.teacherStatus === 'pending' && (
+                    <Button title="Approve teacher" size="sm" onPress={() => void approveTeacher(u)} />
+                  )}
                   {!isMe && (
                     <View style={styles.actions}>
                       <Button
@@ -946,7 +1032,7 @@ export default function AdminPanelScreen() {
                         onPress={() => toggleAccess(u)}
                       />
                       <Button
-                        title="Reset to 123456"
+                        title="Reset password"
                         variant="secondary"
                         size="sm"
                         style={{ flex: 1, minWidth: 88 }}

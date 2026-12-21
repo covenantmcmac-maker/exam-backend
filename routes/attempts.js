@@ -5,6 +5,7 @@ const Question = require('../models/Question');
 const { auth, authorize } = require('../middleware/auth');
 const { requireEntryPayment, requireReviewAccess } = require('../services/payment-access');
 const { requireExamAvailability, requireTeacherExamAccess } = require('../services/exam-access');
+const { hasPassed } = require('../services/pass-mark');
 
 const MAX_SECURITY_WARNINGS = 3;
 const MAX_SAFE_MODE_VIOLATIONS = 3;
@@ -34,8 +35,26 @@ function buildSubmitResult(exam, attempt, message = 'Exam submitted successfully
     score: attempt.score,
     totalPoints: attempt.totalPoints,
     percentage: (attempt.percentage || 0).toFixed(2),
-    passed: attempt.score >= exam.settings.passingMarks
+    passed: hasPassed(exam, attempt.percentage)
   };
+}
+
+/**
+ * Copy the client's latest answers onto the attempt before it is graded, so an
+ * answer whose autosave failed on a bad network still counts. Only questions
+ * already on the attempt are touched.
+ */
+function applyAnswers(attempt, answers) {
+  if (!Array.isArray(answers)) return;
+  const latest = new Map(
+    answers.filter(a => a && a.questionId).map(a => [String(a.questionId), a])
+  );
+  attempt.answers.forEach((answer) => {
+    const update = latest.get(getQuestionId(answer.question));
+    if (!update) return;
+    if (Number.isInteger(update.selectedOption)) answer.selectedOption = update.selectedOption;
+    if (typeof update.textAnswer === 'string') answer.textAnswer = update.textAnswer;
+  });
 }
 
 /** Grade and close an active attempt. Used for manual and policy submissions. */
@@ -229,6 +248,18 @@ router.post('/:attemptId/security-flag', auth, async (req, res) => {
       });
     }
 
+    // Exams without safe mode never collect strikes, including from older
+    // copies of the app that are still cached on a student's device.
+    const settingsExam = await Exam.findById(attempt.exam);
+    if (!settingsExam?.settings?.safeMode) {
+      return res.json({
+        message: 'Safe exam mode is not enabled for this exam',
+        warningCount: 0,
+        warningsRemaining: MAX_SECURITY_WARNINGS,
+        autoSubmitted: false
+      });
+    }
+
     attempt.securityViolations = attempt.securityViolations || { count: 0, events: [] };
     attempt.securityViolations.count = (attempt.securityViolations.count || 0) + 1;
     attempt.securityViolations.events = attempt.securityViolations.events || [];
@@ -241,6 +272,7 @@ router.post('/:attemptId/security-flag', auth, async (req, res) => {
       if (!exam) {
         return res.status(404).json({ message: 'Exam not found' });
       }
+      applyAnswers(attempt, req.body.answers);
       const { result } = await finalizeAttempt(attempt, exam, {
         message: 'Exam auto-submitted after repeated safe exam mode warnings',
         securityAutoSubmit: true
@@ -291,6 +323,7 @@ router.post('/:attemptId/violation', auth, async (req, res) => {
     attempt.violations.push({ type, occurredAt: new Date() });
     const violationCount = attempt.violations.length;
     if (violationCount >= MAX_SAFE_MODE_VIOLATIONS) {
+      applyAnswers(attempt, req.body.answers);
       const { result } = await finalizeAttempt(attempt, exam, {
         message: 'Three safe-mode violations recorded. Exam submitted automatically.',
         forced: true
@@ -336,6 +369,7 @@ router.post('/:attemptId/submit', auth, async (req, res) => {
     const exam = await Exam.findById(attempt.exam).populate('questions.question');
     if (!exam) return res.status(404).json({ message: 'Exam not found' });
 
+    applyAnswers(attempt, req.body?.answers);
     const { result } = await finalizeAttempt(attempt, exam);
     res.json(result);
   } catch (error) {
@@ -448,7 +482,7 @@ router.get('/:attemptId/review', auth, async (req, res) => {
       payload.score = attempt.score;
       payload.totalPoints = attempt.totalPoints;
       payload.percentage = attempt.percentage;
-      payload.passed = attempt.score >= exam.settings.passingMarks;
+      payload.passed = hasPassed(exam, attempt.percentage);
     }
 
     res.json(payload);

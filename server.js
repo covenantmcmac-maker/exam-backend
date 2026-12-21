@@ -32,6 +32,8 @@ app.use(cors({
 // `verify` keeps the raw body so Paystack webhook signatures can be checked
 // against exactly what the gateway sent.
 app.use(express.json({
+  // Submissions carry every answer, including essays.
+  limit: '1mb',
   verify: (req, res, buf) => {
     req.rawBody = buf;
   }

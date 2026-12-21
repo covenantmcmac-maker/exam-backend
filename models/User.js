@@ -45,6 +45,12 @@ const userSchema = new mongoose.Schema({
   },
   // Subscription flag kept in sync with accessType by the admin endpoints:
   // isPaid=true mirrors accessType='paid', isPaid=false mirrors 'free'.
+  // Self-registered teachers wait here until an admin approves them. Accounts
+  // created before approval existed have no value and stay approved.
+  teacherStatus: {
+    type: String,
+    enum: ['pending', 'approved']
+  },
   isPaid: {
     type: Boolean,
     default: true
