@@ -5,6 +5,7 @@ const ExamAttempt = require('../models/ExamAttempt');
 const Question = require('../models/Question');
 const Payment = require('../models/Payment');
 const School = require('../models/School');
+const SecurityQuestion = require('../models/SecurityQuestion');
 const { auth, authorize } = require('../middleware/auth');
 const { generateTemporaryPassword, setUserPassword } = require('../services/account-security');
 const { getPlatformConfig, sanitizePlatformConfig, updatePlatformConfig } = require('../services/platform-config');
@@ -426,6 +427,8 @@ router.post('/users/:id/reset-password', auth, authorize('admin'), async (req, r
 
     const temporaryPassword = generateTemporaryPassword();
     await setUserPassword(user, temporaryPassword, { mustChangePassword: true });
+    // The old answer may be forgotten or known to someone else.
+    await SecurityQuestion.deleteMany({ user: user._id });
 
     res.json({
       message: `Temporary password for ${user.name}: ${temporaryPassword}`,
@@ -469,6 +472,8 @@ router.post('/users/reset-passwords', auth, authorize('admin'), async (req, res)
     for (const user of students) {
       const temporaryPassword = generateTemporaryPassword();
       await setUserPassword(user, temporaryPassword, { mustChangePassword: true });
+      // The old answer may be forgotten or known to someone else.
+      await SecurityQuestion.deleteMany({ user: user._id });
       credentials.push({
         name: user.name,
         email: user.email,
@@ -502,6 +507,8 @@ router.delete('/users/:id', auth, authorize('admin'), async (req, res) => {
     if (!user) {
       return res.status(404).json({ message: 'User not found' });
     }
+
+    await SecurityQuestion.deleteMany({ user: req.params.id });
 
     // Delete user's attempts
     await ExamAttempt.deleteMany({ student: req.params.id });

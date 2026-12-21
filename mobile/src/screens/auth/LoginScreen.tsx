@@ -140,28 +140,7 @@ export default function LoginScreen({ navigation }: Props) {
     }
   };
 
-  const onForgotPassword = async () => {
-    // Fetched fresh in case the first load happened while the server was asleep.
-    const latest = config ?? (await configApi.get().catch(() => null));
-    if (latest?.emailResetEnabled) {
-      navigation.navigate('ForgotPassword');
-      return;
-    }
-    const action = await dialog.choose<'whatsapp' | 'email'>(
-      'Forgot password?',
-      'Contact the admin for a temporary password, then sign in and choose a new one.',
-      [
-        { label: 'WhatsApp admin', value: 'whatsapp' },
-        { label: 'Email admin', value: 'email' },
-      ]
-    );
-
-    if (action === 'whatsapp') {
-      await Linking.openURL('https://wa.me/2348106318820');
-    } else if (action === 'email') {
-      await Linking.openURL('mailto:covenantmcmac@gmail.com');
-    }
-  };
+  const onForgotPassword = () => navigation.navigate('ForgotPassword');
 
   const startRegistrationPayment = async () => {
     if (!paymentToken) return;

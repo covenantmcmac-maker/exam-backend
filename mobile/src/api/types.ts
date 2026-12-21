@@ -9,7 +9,6 @@ export interface ExamPricing {
 }
 
 export interface AppConfig {
-  emailResetEnabled?: boolean;
   currency: string;
   currencySymbol: string;
   defaultEntryFee: number;

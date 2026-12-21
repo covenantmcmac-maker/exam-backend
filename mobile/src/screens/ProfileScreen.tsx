@@ -5,6 +5,7 @@ import { Badge, Button, Card, ErrorNote, Field } from '../components/ui';
 import { useAuth } from '../context/AuthContext';
 import { useDialog } from '../components/Dialog';
 import { authApi } from '../api/endpoints';
+import { SecurityQuestionCard } from '../components/SecurityQuestion';
 import { spacing } from '../theme';
 import { useColors } from '../context/ThemeContext';
 import type { Colors } from '../theme';
@@ -141,6 +142,8 @@ export default function ProfileScreen() {
           />
           <Button title="Change password" onPress={changePassword} loading={changingPassword} />
         </Card>
+
+        {!isAdmin && <SecurityQuestionCard />}
 
         <Card>
           <Text style={styles.sectionLabel}>About</Text>

@@ -8,6 +8,7 @@ import { useDialog } from '../../components/Dialog';
 import { attemptsApi, examsApi } from '../../api/endpoints';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
+import { SecurityQuestionReminder } from '../../components/SecurityQuestion';
 import type { Colors } from '../../theme';
 import type { ExamAttempt } from '../../api/types';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -101,6 +102,8 @@ export default function StudentHomeScreen({ navigation }: Props) {
       >
         <Text style={styles.greeting}>Hi, {user?.name?.split(' ')[0] || 'there'} 👋</Text>
         <Text style={styles.subtitle}>Ready for your next exam?</Text>
+
+        <SecurityQuestionReminder />
 
         <Card style={styles.joinCard}>
           <Text style={styles.joinTitle}>Enter exam code</Text>

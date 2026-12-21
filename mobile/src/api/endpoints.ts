@@ -54,17 +54,26 @@ interface AuthResponse {
 }
 
 export const authApi = {
-  forgotPassword: (identifier: string) =>
-    request<{ message: string }>('/api/auth/forgot-password', {
+  securityQuestion: () =>
+    request<{ question: string | null; options: string[] }>('/api/auth/security-question'),
+
+  saveSecurityQuestion: (question: string, answer: string, currentPassword: string) =>
+    request<{ message: string }>('/api/auth/security-question', {
+      method: 'PUT',
+      body: { question, answer, currentPassword },
+    }),
+
+  recoveryQuestion: (identifier: string) =>
+    request<{ question: string }>('/api/auth/recovery-question', {
       method: 'POST',
       body: { identifier },
       auth: false,
     }),
 
-  resetPassword: (identifier: string, code: string, newPassword: string) =>
+  resetPassword: (identifier: string, answer: string, newPassword: string) =>
     request<{ message: string }>('/api/auth/reset-password', {
       method: 'POST',
-      body: { identifier, code, newPassword },
+      body: { identifier, answer, newPassword },
       auth: false,
     }),
 

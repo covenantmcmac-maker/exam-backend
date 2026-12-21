@@ -516,6 +516,9 @@ const server = http.createServer((req, res) => {
           ],
         });
 
+      case 'GET /api/auth/security-question':
+        return send(res, 200, { question: 'What was your childhood nickname?', options: [] });
+
       case 'GET /api/config':
         return send(res, 200, {
           currency: 'NGN',

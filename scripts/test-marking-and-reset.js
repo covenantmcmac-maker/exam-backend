@@ -1,6 +1,6 @@
 /**
- * Essay marking, question analysis and emailed password reset.
- * Runs the real app on the in-memory stub, with a local stand-in for Brevo.
+ * Essay marking, question analysis and security-question password reset.
+ * Runs the real app on the in-memory stub.
  *
  * Run: node scripts/test-marking-and-reset.js
  */
@@ -9,7 +9,6 @@ const http = require('http');
 const path = require('path');
 
 const PORT = 5191;
-const MAIL_PORT = 5192;
 let passed = 0;
 let failed = 0;
 const check = (name, cond, detail = '') => {
@@ -32,17 +31,6 @@ async function api(method, url, { token, body } = {}) {
 }
 
 async function main() {
-  const mails = [];
-  const mailServer = http.createServer((req, res) => {
-    let data = '';
-    req.on('data', (c) => (data += c));
-    req.on('end', () => {
-      mails.push({ key: req.headers['api-key'], ...JSON.parse(data) });
-      res.writeHead(201).end('{}');
-    });
-  });
-  await new Promise((r) => mailServer.listen(MAIL_PORT, r));
-
   const server = spawn('node', [path.join(__dirname, 'run-with-stub.js')], {
     env: {
       ...process.env,
@@ -51,9 +39,6 @@ async function main() {
       MONGO_URI: 'stub',
       STUB_SEED_SCHOOL: 'true',
       STUB_ADMIN_EMAIL: 'admin@test.com',
-      BREVO_API_KEY: 'test-key',
-      BREVO_BASE_URL: `http://127.0.0.1:${MAIL_PORT}`,
-      EMAIL_FROM: 'exams@test.com',
       PAYSTACK_SECRET_KEY: '',
       REGISTRATION_FEE: '0',
       STUDENT_REGISTRATION_FEE: '0',
@@ -152,40 +137,48 @@ async function main() {
     check('students cannot read analysis', (await api('GET', `/api/exams/${examId}/stats`, { token: s1 })).status === 403);
 
     console.log('\nPassword reset');
-    check('app is told email reset is on', (await api('GET', '/api/config')).body.emailResetEnabled === true);
-    const unknown = await api('POST', '/api/auth/forgot-password', { body: { identifier: 'nobody@test.com' } });
-    const known = await api('POST', '/api/auth/forgot-password', { body: { identifier: 'mat1' } });
-    await sleep(400);
-    check('same reply for unknown and real accounts', unknown.status === 200 && JSON.stringify(unknown.body) === JSON.stringify(known.body));
-    check('one email, to the account address', mails.length === 1 && mails[0].to[0].email === 's1@test.com' && mails[0].key === 'test-key');
-    await api('POST', '/api/auth/forgot-password', { body: { identifier: 's1@test.com' } });
-    await sleep(300);
-    check('no second email within a minute', mails.length === 1);
+    const Q = "What is your mother's maiden name?";
+    const setQ = (token, extra = {}) => api('PUT', '/api/auth/security-question', {
+      token, body: { question: Q, answer: 'Adeyemi  Okafor', currentPassword: 'secret123', ...extra },
+    });
+    const ask = async (identifier) =>
+      (await api('POST', '/api/auth/recovery-question', { body: { identifier } })).body.question;
+    const reset = (identifier, answer, newPassword) =>
+      api('POST', '/api/auth/reset-password', { body: { identifier, answer, newPassword } });
 
-    const code = mails[0].textContent.match(/\b\d{6}\b/)[0];
-    const wrong = code === '000000' ? '111111' : '000000';
-    const reset = (c, newPassword, identifier = 's1@test.com') =>
-      api('POST', '/api/auth/reset-password', { body: { identifier, code: c, newPassword } });
-    check('wrong code refused', (await reset(wrong, 'fresh-pass-1')).status === 400);
-    check('123456 refused', (await reset(code, '123456')).status === 400);
+    check('wrong current password cannot set it', (await setQ(s1, { currentPassword: 'nope' })).status === 400);
+    check('question must come from the list', (await setQ(s1, { question: 'Mine?' })).status === 400);
+    check('short answer refused', (await setQ(s1, { answer: 'ab' })).status === 400);
+    check('admin cannot set one', (await setQ(admin)).status === 400);
+    check('student sets a question', (await setQ(s1)).status === 200);
+    const own = (await api('GET', '/api/auth/security-question', { token: s1 })).body;
+    check('owner sees question, never the answer', own.question === Q && !JSON.stringify(own).match(/Okafor|\$2/i));
+
+    check('matric number shows the question', (await ask('mat1')) === Q);
+    const ghost = await ask('nobody@test.com');
+    check('unknown account gets a stable question', own.options.includes(ghost) && ghost === (await ask('nobody@test.com')));
+
+    check('wrong answer refused', (await reset('mat1', 'wrong', 'fresh-pass-1')).status === 400);
+    check('123456 refused', (await reset('mat1', 'adeyemi okafor', '123456')).status === 400);
     await sleep(1100); // token timestamps are whole seconds
-    check('right code changes password', (await reset(code, 'fresh-pass-1')).status === 200);
-    check('code cannot be reused', (await reset(code, 'fresh-pass-2')).status === 400);
+    check('right answer ignores case and spacing', (await reset('mat1', '  ADEYEMI okafor ', 'fresh-pass-1')).status === 200);
     check('old session is signed out', (await api('GET', '/api/auth/me', { token: s1 })).status === 401);
     check('other accounts stay signed in', (await api('GET', '/api/auth/me', { token: s2 })).status === 200);
     const login = await api('POST', '/api/auth/login', { body: { email: 's1@test.com', password: 'fresh-pass-1' } });
     check('new password signs in', login.status === 200);
-    check('new session works', (await api('GET', '/api/auth/me', { token: login.body.token })).status === 200);
 
-    await api('POST', '/api/auth/forgot-password', { body: { identifier: 's2@test.com' } });
-    await sleep(300);
-    const code2 = mails[1].textContent.match(/\b\d{6}\b/)[0];
-    const bad = code2 === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 5; i++) await reset(bad, 'fresh-pass-3', 's2@test.com');
-    check('five wrong guesses kill the code', (await reset(code2, 'fresh-pass-3', 's2@test.com')).status === 400);
+    await setQ(s2);
+    for (let i = 0; i < 5; i++) await reset('s2@test.com', 'wrong', 'fresh-pass-3');
+    check('locked after five wrong answers', (await reset('s2@test.com', 'adeyemi okafor', 'fresh-pass-3')).status === 400);
+
+    const me = (await api('GET', '/api/auth/me', { token: s2 })).body;
+    const userId = me.user?._id || me.user?.id || me._id || me.id;
+    const adminReset = await api('POST', `/api/admin/users/${userId}/reset-password`, { token: admin });
+    check('admin can still issue a temporary password', adminReset.status === 200, JSON.stringify(adminReset.body));
+    const after = (await api('GET', '/api/auth/security-question', { token: s2 })).body;
+    check('admin reset clears the old question', after.question === null, JSON.stringify(after));
   } finally {
     server.kill();
-    mailServer.close();
   }
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);

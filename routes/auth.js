@@ -15,8 +15,14 @@ const {
   getRegistrationRequirement,
 } = require('../services/registration-access');
 const { markPasswordModified } = require('../services/account-security');
-const { isEmailConfigured } = require('../services/mailer');
-const { sendResetCode, resetWithCode } = require('../services/password-reset');
+const SecurityQuestion = require('../models/SecurityQuestion');
+const {
+  QUESTIONS,
+  normalise,
+  saveQuestion,
+  questionFor,
+  resetWithAnswer,
+} = require('../services/security-question');
 
 function signToken(user, expiresIn = '7d') {
   return jwt.sign(
@@ -242,32 +248,68 @@ router.post('/guest-register', async (req, res) => {
   });
 });
 
-// FORGOT PASSWORD — email a one-time code.
-router.post('/forgot-password', (req, res) => {
-  if (!isEmailConfigured()) {
-    return res.status(503).json({ message: 'Email reset is not set up. Please contact the admin.' });
+// SECURITY QUESTION — view or set your own.
+router.get('/security-question', auth, async (req, res) => {
+  try {
+    const record = await SecurityQuestion.findOne({ user: req.user._id });
+    res.json({ question: record?.question || null, options: QUESTIONS });
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load your security question' });
   }
-  const identifier = req.body.identifier;
-  if (!identifier) {
-    return res.status(400).json({ message: 'Enter your email or matric number' });
+});
+
+router.put('/security-question', auth, async (req, res) => {
+  try {
+    const { question, answer, currentPassword } = req.body;
+    if (req.user.role === 'admin') {
+      return res.status(400).json({ message: 'Admin accounts cannot use a security question' });
+    }
+    if (!QUESTIONS.includes(question)) {
+      return res.status(400).json({ message: 'Choose a question from the list' });
+    }
+    if (normalise(answer).length < 3) {
+      return res.status(400).json({ message: 'The answer must be at least 3 characters' });
+    }
+    // So someone using an unlocked phone cannot plant their own answer.
+    const user = await User.findById(req.user._id);
+    if (!currentPassword || !(await user.comparePassword(currentPassword))) {
+      return res.status(400).json({ message: 'Current password is incorrect' });
+    }
+    await saveQuestion(user._id, question, answer);
+    res.json({ message: 'Security question saved' });
+  } catch (error) {
+    console.error('Security question error:', error);
+    res.status(500).json({ message: 'Could not save your security question' });
   }
-  // Reply first: the same answer, at the same speed, whether or not the
-  // account exists, so this cannot be used to discover who is registered.
-  res.json({ message: 'If that account exists, a code has been sent to its email address.' });
-  sendResetCode(identifier).catch(err => console.error('Reset email failed:', err.message));
+});
+
+// FORGOT PASSWORD — answer your security question.
+router.post('/recovery-question', async (req, res) => {
+  try {
+    const identifier = String(req.body.identifier || '').trim();
+    if (!identifier) {
+      return res.status(400).json({ message: 'Enter your email or matric number' });
+    }
+    res.json({ question: await questionFor(identifier) });
+  } catch (error) {
+    res.status(500).json({ message: 'Could not load the question' });
+  }
 });
 
 router.post('/reset-password', async (req, res) => {
   try {
-    const { identifier, code, newPassword } = req.body;
-    if (!identifier || !code || !newPassword) {
-      return res.status(400).json({ message: 'Enter the code and a new password' });
+    const { identifier, answer, newPassword } = req.body;
+    if (!identifier || !answer || !newPassword) {
+      return res.status(400).json({ message: 'Enter your answer and a new password' });
     }
     if (typeof newPassword !== 'string' || newPassword.length < 6 || newPassword === '123456') {
       return res.status(400).json({ message: 'Use at least 6 characters, and not 123456' });
     }
-    if (!(await resetWithCode(identifier, code, newPassword))) {
-      return res.status(400).json({ message: 'That code is wrong or has expired. Request a new one.' });
+    if (!(await resetWithAnswer(identifier, answer, newPassword))) {
+      return res.status(400).json({
+        message: 'That did not work. Check your answer, or contact the admin. '
+          + 'After 5 wrong answers you have to wait 24 hours.'
+      });
     }
     res.json({ message: 'Password changed. You can now sign in.' });
   } catch (error) {
