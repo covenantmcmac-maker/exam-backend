@@ -157,6 +157,11 @@ export default function ProfileScreen() {
               {API_BASE_URL}
             </Text>
           </View>
+          <Button
+            title="About this app"
+            variant="secondary"
+            onPress={() => navigation.navigate('About')}
+          />
         </Card>
 
         <Button title="Log out" variant="danger" onPress={confirmLogout} />

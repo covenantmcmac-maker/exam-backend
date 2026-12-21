@@ -14,6 +14,7 @@ import { Loading } from '../components/ui';
 
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
+import AboutScreen from '../screens/AboutScreen';
 import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import MarkAttemptScreen from '../screens/teacher/MarkAttemptScreen';
 import MustChangePasswordScreen from '../screens/auth/MustChangePasswordScreen';
@@ -79,6 +80,11 @@ function AuthFlow() {
       <AuthStack.Screen name="Login" component={LoginScreen} />
       <AuthStack.Screen name="Register" component={RegisterScreen} />
       <AuthStack.Screen name="ForgotPassword" component={ForgotPasswordScreen} />
+      <AuthStack.Screen
+        name="About"
+        component={AboutScreen}
+        options={{ headerShown: true, title: 'About' }}
+      />
     </AuthStack.Navigator>
   );
 }
@@ -260,6 +266,11 @@ export default function RootNavigator() {
             />
             <RootStack.Screen name="ExamBuilder" component={ExamBuilderScreen} />
             <RootStack.Screen name="ExamStats" component={ExamStatsScreen} />
+            <RootStack.Screen
+              name="About"
+              component={AboutScreen}
+              options={{ title: 'About' }}
+            />
             <RootStack.Screen
               name="MarkAttempt"
               component={MarkAttemptScreen}

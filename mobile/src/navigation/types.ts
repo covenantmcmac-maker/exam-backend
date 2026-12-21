@@ -4,6 +4,7 @@ export type AuthStackParamList = {
   Login: undefined;
   Register: undefined;
   ForgotPassword: undefined;
+  About: undefined;
 };
 
 export type StudentTabParamList = {
@@ -44,6 +45,7 @@ export type RootStackParamList = {
   ExamBuilder: { examId?: string; source?: 'teacher' | 'past' } | undefined;
   ExamStats: { examId: string; title?: string };
   MarkAttempt: { attemptId: string };
+  About: undefined;
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;
   AdminPanel: undefined;

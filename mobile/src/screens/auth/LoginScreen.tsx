@@ -309,6 +309,12 @@ export default function LoginScreen({ navigation }: Props) {
               Don&apos;t have an account? <Text style={styles.link}>Register</Text>
             </Text>
           </Pressable>
+
+          <Pressable style={styles.footerLink} onPress={() => navigation.navigate('About')}>
+            <Text style={styles.footerText}>
+              <Text style={styles.link}>About this app</Text>
+            </Text>
+          </Pressable>
         </ScrollView>
       </KeyboardAvoidingView>
     </SafeAreaView>
