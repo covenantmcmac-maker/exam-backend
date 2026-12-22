@@ -150,7 +150,9 @@ export const examsApi = {
 
   stats: (id: string) =>
     request<{ exam: Exam; attempts: ExamAttempt[]; stats: ExamStats; questionStats?: QuestionStat[] }>(
-      `/api/exams/${id}/stats`
+      `/api/exams/${id}/stats`,
+      // Big exams take longer than most requests on a small server.
+      { timeoutMs: 60000 }
     ),
 
   take: (id: string) => request<Exam>(`/api/exams/${id}/take`),

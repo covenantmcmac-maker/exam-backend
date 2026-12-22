@@ -395,7 +395,10 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
     const exam = await Exam.findOne({
       _id: req.params.id,
       creator: req.user._id
-    }).populate('questions.question');
+    })
+    // lean(): this is read-only, and full documents are slow for big exams.
+    .populate('questions.question', 'questionText questionType points options')
+    .lean();
 
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
@@ -406,7 +409,8 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
       status: { $ne: 'in-progress' }
     })
     .populate('student', 'name email')
-    .sort({ completedAt: -1 });
+    .sort({ completedAt: -1 })
+    .lean();
 
     const inProgressCount = await ExamAttempt.countDocuments({
       exam: req.params.id,
@@ -428,11 +432,15 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
         .filter(ref => ref.question && TEXT_TYPES.includes(ref.question.questionType))
         .map(ref => idOf(ref.question))
     );
-    const rows = attempts.map(a => ({
-      ...(a.toObject ? a.toObject() : a),
-      pendingReview: attemptAwaitsMarking(exam, a),
-      hasWrittenAnswers: (a.answers || []).some(x => writtenIds.has(idOf(x.question)))
-    }));
+    // The screen never shows raw answers, so they are not sent.
+    const rows = attempts.map(a => {
+      const { answers = [], ...summary } = a.toObject ? a.toObject() : a;
+      return {
+        ...summary,
+        pendingReview: attemptAwaitsMarking(exam, a),
+        hasWrittenAnswers: answers.some(x => writtenIds.has(idOf(x.question)))
+      };
+    });
     // Scores that are still missing essay marks would drag the figures down.
     const marked = rows.filter(a => !a.pendingReview);
     stats.awaitingMarking = rows.length - marked.length;
@@ -448,7 +456,13 @@ router.get('/:id/stats', auth, authorize('teacher', 'admin'), async (req, res) =
       stats.passRate = (passedCount / marked.length) * 100;
     }
 
-    res.json({ exam, attempts: rows, stats, questionStats: analyseQuestions(exam, attempts) });
+    const { questions, ...examInfo } = exam.toObject ? exam.toObject() : exam;
+    res.json({
+      exam: examInfo,
+      attempts: rows,
+      stats,
+      questionStats: analyseQuestions(exam, attempts)
+    });
   } catch (error) {
     console.error('Stats error:', error);
     res.status(500).json({ message: 'Error fetching statistics' });

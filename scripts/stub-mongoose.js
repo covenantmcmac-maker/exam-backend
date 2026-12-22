@@ -402,6 +402,7 @@ function makeModel(name, schemaDef) {
     const state = { filter, select: null, sort: null, skip: 0, limit: null, populate: [] };
     const chain = {
       select: (s) => { state.select = s; return chain; },
+      lean: () => chain,
       collation: () => chain,
       sort: (s) => { state.sort = s; return chain; },
       skip: (n) => { state.skip = n; return chain; },
@@ -416,6 +417,7 @@ function makeModel(name, schemaDef) {
     const state = { filter, select: null, populate: [] };
     const chain = {
       select: (s) => { state.select = s; return chain; },
+      lean: () => chain,
       sort: () => chain,
       populate: (spec) => { state.populate.push(spec); return chain; },
       then: (resolve, reject) => {
