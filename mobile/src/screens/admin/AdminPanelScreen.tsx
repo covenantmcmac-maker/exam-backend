@@ -91,6 +91,8 @@ export default function AdminPanelScreen() {
   const [configBusy, setConfigBusy] = useState(false);
   const [schools, setSchools] = useState<School[]>([]);
   const [schoolName, setSchoolName] = useState('');
+  const [schoolList, setSchoolList] = useState('');
+  const [addingSchools, setAddingSchools] = useState(false);
   const [editingSchoolId, setEditingSchoolId] = useState<string | null>(null);
   const [schoolsLoading, setSchoolsLoading] = useState(false);
   const [schoolSaving, setSchoolSaving] = useState(false);
@@ -384,6 +386,28 @@ export default function AdminPanelScreen() {
       void dialog.notify('Error', err instanceof Error ? err.message : 'Could not save school.');
     } finally {
       setSchoolSaving(false);
+    }
+  };
+
+  const addSchoolList = async () => {
+    const names = schoolList.split('\n').map((n) => n.trim()).filter(Boolean);
+    if (names.length === 0) {
+      void dialog.notify('Nothing to add', 'Type or paste one school name per line.');
+      return;
+    }
+    setAddingSchools(true);
+    try {
+      const { added, skipped, invalid } = await adminApi.bulkCreateSchools(names);
+      setSchoolList('');
+      await loadSchools();
+      const lines = [`Added: ${added.length}`];
+      if (skipped.length) lines.push(`Already there or repeated: ${skipped.join(', ')}`);
+      if (invalid.length) lines.push(`Too long (over 120 characters): ${invalid.length}`);
+      await dialog.notify('Schools added', lines.join('\n'));
+    } catch (err) {
+      void dialog.notify('Error', err instanceof Error ? err.message : 'Could not add schools.');
+    } finally {
+      setAddingSchools(false);
     }
   };
 
@@ -1101,6 +1125,23 @@ export default function AdminPanelScreen() {
                   />
                 )}
               </View>
+            </Card>
+
+            <Card>
+              <Text style={styles.cardTitle}>Add many schools</Text>
+              <Text style={styles.sub}>Type or paste one school per line, up to 500.</Text>
+              <Field
+                label="School list"
+                value={schoolList}
+                onChangeText={setSchoolList}
+                placeholder={'University of Lagos\nUniversity of Ibadan'}
+                autoCapitalize="words"
+                multiline
+                numberOfLines={8}
+                style={{ minHeight: 160, textAlignVertical: 'top' }}
+                accessibilityLabel="School list"
+              />
+              <Button title="Add all" onPress={() => void addSchoolList()} loading={addingSchools} />
             </Card>
 
             {schoolsLoading ? (

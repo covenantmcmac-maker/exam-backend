@@ -40,6 +40,46 @@ router.post('/schools', auth, authorize('admin'), async (req, res) => {
   }
 });
 
+// Add many schools at once. Existing ones are left untouched.
+router.post('/schools/bulk', auth, authorize('admin'), async (req, res) => {
+  try {
+    const { names } = req.body;
+    if (!Array.isArray(names) || names.some(n => typeof n !== 'string')) {
+      return res.status(400).json({ message: 'Send a list of school names' });
+    }
+    const tidy = names.map(n => n.trim().replace(/\s+/g, ' ')).filter(Boolean);
+    if (tidy.length === 0) return res.status(400).json({ message: 'Enter at least one school name' });
+    if (tidy.length > 500) return res.status(400).json({ message: 'Add up to 500 schools at a time' });
+
+    const key = name => name.trim().replace(/\s+/g, ' ').toLowerCase();
+    const known = new Set((await School.find()).map(s => key(s.name)));
+    const added = [];
+    const skipped = [];
+    const invalid = [];
+
+    for (const name of tidy) {
+      if (name.length > 120) {
+        invalid.push(name);
+      } else if (known.has(key(name))) {
+        skipped.push(name);
+      } else {
+        known.add(key(name));
+        try {
+          await School.create({ name, normalizedName: name.toLowerCase() });
+          added.push(name);
+        } catch (error) {
+          if (error.code !== 11000) throw error;
+          skipped.push(name);
+        }
+      }
+    }
+    res.json({ added, skipped, invalid });
+  } catch (error) {
+    console.error('Bulk school error:', error);
+    res.status(500).json({ message: 'Error adding schools. Some may have been added; try again.' });
+  }
+});
+
 router.patch('/schools/:id', auth, authorize('admin'), async (req, res) => {
   try {
     const update = {};

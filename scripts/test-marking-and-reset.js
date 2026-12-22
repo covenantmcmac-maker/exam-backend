@@ -196,6 +196,20 @@ async function main() {
     check('admin can still issue a temporary password', adminReset.status === 200, JSON.stringify(adminReset.body));
     const after = (await api('GET', '/api/auth/security-question', { token: s2 })).body;
     check('admin reset clears the old question', after.question === null, JSON.stringify(after));
+    console.log('\nBulk schools');
+    const bulk = (names, token = admin) => api('POST', '/api/admin/schools/bulk', { token, body: { names } });
+    check('students cannot bulk add', (await bulk(['X University'], s2)).status === 403);
+    check('empty list refused', (await bulk(['', '  '])).status === 400);
+    check('non-list refused', (await bulk('X University')).status === 400);
+    const b = (await bulk([
+      'University of Lagos', '  university   of lagos ', '', 'TEST UNIVERSITY', 'Lead City University', 'x'.repeat(121),
+    ])).body;
+    check('adds only new names', b.added.join() === 'University of Lagos,Lead City University', JSON.stringify(b));
+    check('reports repeats and existing', b.skipped.length === 2 && b.invalid.length === 1, JSON.stringify(b));
+    const again = (await bulk(['Lead City University'])).body;
+    check('pasting again adds nothing', again.added.length === 0);
+    const list = (await api('GET', '/api/admin/schools', { token: admin })).body.schools;
+    check('school list has no duplicates', list.length === 3, JSON.stringify(list.map(x => x.name)));
   } finally {
     server.kill();
   }
