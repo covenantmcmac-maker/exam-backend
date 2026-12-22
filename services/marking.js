@@ -28,6 +28,17 @@ function attemptAwaitsMarking(exam, attempt) {
  * Essays nobody has marked yet are left out rather than counted as failures.
  */
 function analyseQuestions(exam, attempts) {
+  // Index each script once. Searching the answers again for every question
+  // made large exams take too long to load.
+  const scripts = attempts.map(attempt => {
+    const byQuestion = new Map();
+    for (const answer of attempt.answers || []) {
+      const key = idOf(answer.question);
+      if (!byQuestion.has(key)) byQuestion.set(key, answer);
+    }
+    return byQuestion;
+  });
+
   return (exam.questions || [])
     .map((ref, index) => ({ ref, index }))
     .filter(({ ref }) => ref.question)
@@ -45,8 +56,8 @@ function analyseQuestions(exam, attempts) {
       let unmarked = 0;
       let share = 0;
 
-      for (const attempt of attempts) {
-        const answer = (attempt.answers || []).find(a => idOf(a.question) === questionId);
+      for (const byQuestion of scripts) {
+        const answer = byQuestion.get(questionId);
         if (!answer) continue;
         if (awaitsMarking(question, answer)) {
           unmarked += 1;

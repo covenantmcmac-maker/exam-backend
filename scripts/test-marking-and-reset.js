@@ -134,6 +134,8 @@ async function main() {
     const [q1, q2] = stats.questionStats;
     check('multiple choice: half missed, options counted', q1.missedPercent === 50 && q1.options[0].count === 1 && q1.options[1].count === 1, JSON.stringify(q1));
     check('essay: both missed, one blank', q2.missed === 2 && q2.skipped === 1 && q2.averagePercent === 5, JSON.stringify(q2));
+    check('results list sends no raw answers or questions',
+      stats.attempts.length === 2 && stats.attempts.every(a => !a.answers) && !stats.exam.questions);
     check('students cannot read analysis', (await api('GET', `/api/exams/${examId}/stats`, { token: s1 })).status === 403);
 
     console.log('\nPassword reset');

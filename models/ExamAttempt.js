@@ -80,4 +80,7 @@ const examAttemptSchema = new mongoose.Schema({
   forcedSubmission: { type: Boolean, default: false }
 });
 
+// Results screens look attempts up by exam.
+examAttemptSchema.index({ exam: 1, status: 1 });
+
 module.exports = mongoose.model('ExamAttempt', examAttemptSchema);
