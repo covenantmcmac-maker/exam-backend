@@ -20,9 +20,10 @@ const {
   QUESTIONS,
   normalise,
   saveQuestion,
-  questionFor,
+  searchAccount,
   resetWithAnswer,
 } = require('../services/security-question');
+const { allowLookup } = require('../services/lookup-limit');
 
 function signToken(user, expiresIn = '7d') {
   return jwt.sign(
@@ -290,9 +291,16 @@ router.post('/recovery-question', async (req, res) => {
     if (!identifier) {
       return res.status(400).json({ message: 'Enter your email or matric number' });
     }
-    res.json({ question: await questionFor(identifier) });
+    if (!allowLookup(req)) {
+      return res.status(429).json({ message: 'Too many searches. Wait 10 minutes and try again.' });
+    }
+    const account = await searchAccount(identifier);
+    if (!account) {
+      return res.status(404).json({ message: 'No account found. Check your matric number or email.' });
+    }
+    res.json(account);
   } catch (error) {
-    res.status(500).json({ message: 'Could not load the question' });
+    res.status(500).json({ message: 'Could not search for the account' });
   }
 });
 
