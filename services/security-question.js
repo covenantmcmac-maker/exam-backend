@@ -42,17 +42,19 @@ async function saveQuestion(userId, question, answer) {
   await record.save();
 }
 
-/**
- * The question to show for this login. Unknown accounts get a stable made-up
- * one, so the reply does not reveal who is registered.
- */
-async function questionFor(identifier) {
-  const record = await findRecord(await findUser(identifier));
-  if (record) return record.question;
-  const digest = crypto.createHmac('sha256', process.env.JWT_SECRET)
-    .update(String(identifier).trim().toLowerCase())
-    .digest();
-  return QUESTIONS[digest[0] % QUESTIONS.length];
+/** "Tunde Ade Bello" becomes "Tunde B." — enough to recognise, little to leak. */
+function shortName(name) {
+  const parts = String(name || '').trim().split(/\s+/);
+  return parts.length > 1 ? `${parts[0]} ${parts[parts.length - 1][0].toUpperCase()}.` : parts[0];
+}
+
+/** null when there is no such account. Admins get no name and no question. */
+async function searchAccount(identifier) {
+  const user = await findUser(identifier);
+  if (!user) return null;
+  if (user.role === 'admin') return { name: null, question: null };
+  const record = await findRecord(user);
+  return { name: shortName(user.name), question: record?.question || null };
 }
 
 /** True if the answer was right and the password has been changed. */
@@ -83,4 +85,4 @@ async function resetWithAnswer(identifier, answer, newPassword) {
   return true;
 }
 
-module.exports = { QUESTIONS, normalise, saveQuestion, questionFor, resetWithAnswer };
+module.exports = { QUESTIONS, normalise, saveQuestion, searchAccount, resetWithAnswer };

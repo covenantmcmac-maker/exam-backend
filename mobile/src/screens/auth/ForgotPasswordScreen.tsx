@@ -17,7 +17,9 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const dialog = useDialog();
   const [identifier, setIdentifier] = useState('');
-  const [question, setQuestion] = useState<string | null>(null);
+  const [account, setAccount] = useState<{ name: string | null; question: string | null } | null>(
+    null
+  );
   const [answer, setAnswer] = useState('');
   const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
@@ -36,14 +38,13 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
     }
   };
 
-  const showQuestion = () => {
+  const search = () => {
     if (!identifier.trim()) {
       setError('Enter your email or matric number.');
       return;
     }
     void run(async () => {
-      const res = await authApi.recoveryQuestion(identifier.trim());
-      setQuestion(res.question);
+      setAccount(await authApi.recoveryQuestion(identifier.trim()));
     });
   };
 
@@ -64,7 +65,7 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
   };
 
   const startAgain = () => {
-    setQuestion(null);
+    setAccount(null);
     setAnswer('');
     setError(null);
   };
@@ -78,14 +79,14 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
         <ScrollView contentContainerStyle={styles.scroll} keyboardShouldPersistTaps="handled">
           <Text style={styles.title}>Reset your password</Text>
           <Text style={styles.subtitle}>
-            {question
-              ? "Answer your security question. If you never set one, or don't recognise this one, contact the admin below."
-              : 'Answer the security question you set on your account.'}
+            {account
+              ? 'Not your account? Search again with the correct details.'
+              : 'Search for your account with your email or matric number.'}
           </Text>
 
           <ErrorNote message={error} />
 
-          {!question ? (
+          {!account ? (
             <>
               <Field
                 label="Email or matric number"
@@ -93,13 +94,28 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
                 onChangeText={setIdentifier}
                 autoCapitalize="none"
                 autoCorrect={false}
-                onSubmitEditing={showQuestion}
+                onSubmitEditing={search}
               />
-              <Button title="Continue" onPress={showQuestion} loading={busy} />
+              <Button title="Search account" onPress={search} loading={busy} />
+            </>
+          ) : !account.question ? (
+            <>
+              <Text style={styles.question}>
+                {account.name
+                  ? `Account found: ${account.name}`
+                  : 'This account can only be reset by the admin.'}
+              </Text>
+              {!!account.name && (
+                <Text style={styles.subtitle}>
+                  No security question is set. Contact the admin below.
+                </Text>
+              )}
+              <Button title="Search again" variant="ghost" onPress={startAgain} />
             </>
           ) : (
             <>
-              <Text style={styles.question}>{question}</Text>
+              <Text style={styles.subtitle}>Account found: {account.name}</Text>
+              <Text style={styles.question}>{account.question}</Text>
               <Field
                 label="Your answer"
                 value={answer}
@@ -123,7 +139,7 @@ export default function ForgotPasswordScreen({ navigation }: Props) {
                 onSubmitEditing={reset}
               />
               <Button title="Change password" onPress={reset} loading={busy} />
-              <Button title="Use a different account" variant="ghost" onPress={startAgain} />
+              <Button title="Search again" variant="ghost" onPress={startAgain} />
             </>
           )}
 

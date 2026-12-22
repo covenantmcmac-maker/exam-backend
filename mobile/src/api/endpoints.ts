@@ -64,7 +64,7 @@ export const authApi = {
     }),
 
   recoveryQuestion: (identifier: string) =>
-    request<{ question: string }>('/api/auth/recovery-question', {
+    request<{ name: string | null; question: string | null }>('/api/auth/recovery-question', {
       method: 'POST',
       body: { identifier },
       auth: false,

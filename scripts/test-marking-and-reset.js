@@ -141,8 +141,8 @@ async function main() {
     const setQ = (token, extra = {}) => api('PUT', '/api/auth/security-question', {
       token, body: { question: Q, answer: 'Adeyemi  Okafor', currentPassword: 'secret123', ...extra },
     });
-    const ask = async (identifier) =>
-      (await api('POST', '/api/auth/recovery-question', { body: { identifier } })).body.question;
+    const search = (identifier) =>
+      api('POST', '/api/auth/recovery-question', { body: { identifier } });
     const reset = (identifier, answer, newPassword) =>
       api('POST', '/api/auth/reset-password', { body: { identifier, answer, newPassword } });
 
@@ -154,9 +154,26 @@ async function main() {
     const own = (await api('GET', '/api/auth/security-question', { token: s1 })).body;
     check('owner sees question, never the answer', own.question === Q && !JSON.stringify(own).match(/Okafor|\$2/i));
 
-    check('matric number shows the question', (await ask('mat1')) === Q);
-    const ghost = await ask('nobody@test.com');
-    check('unknown account gets a stable question', own.options.includes(ghost) && ghost === (await ask('nobody@test.com')));
+    const found = (await search('mat1')).body;
+    check('search shows short name and question', found.name === 'Student 1.' && found.question === Q, JSON.stringify(found));
+    check('nothing else is returned', Object.keys(found).sort().join() === 'name,question');
+    const ghost = await search('nobody@test.com');
+    check('unknown account is not found', ghost.status === 404 && !ghost.body.question, JSON.stringify(ghost));
+    const bare = (await search('mat2')).body;
+    check('account without a question says so', bare.name === 'Student 2.' && bare.question === null, JSON.stringify(bare));
+    const boss = (await search('admin@test.com')).body;
+    check('admin gets no name or question', boss.name === null && boss.question === null, JSON.stringify(boss));
+
+    const from = async (address) => (await fetch(`http://127.0.0.1:${PORT}/api/auth/recovery-question`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'cf-connecting-ip': address },
+      body: JSON.stringify({ identifier: 'mat1' }),
+    })).status;
+    let last;
+    for (let i = 0; i < 100; i++) last = await from('10.0.0.1');
+    check('100 searches from one network are allowed', last === 200);
+    check('the next one is refused', (await from('10.0.0.1')) === 429);
+    check('other networks are unaffected', (await from('10.0.0.2')) === 200);
 
     check('wrong answer refused', (await reset('mat1', 'wrong', 'fresh-pass-1')).status === 400);
     check('123456 refused', (await reset('mat1', 'adeyemi okafor', '123456')).status === 400);
