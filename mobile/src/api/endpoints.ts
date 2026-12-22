@@ -467,6 +467,13 @@ export const adminApi = {
       body: { name },
     }),
 
+  bulkCreateSchools: (names: string[]) =>
+    request<{ added: string[]; skipped: string[]; invalid: string[] }>('/api/admin/schools/bulk', {
+      method: 'POST',
+      body: { names },
+      timeoutMs: 60000,
+    }),
+
   updateSchool: (id: string, payload: { name?: string; isActive?: boolean }) =>
     request<{ message: string; school: School }>(`/api/admin/schools/${id}`, {
       method: 'PATCH',
