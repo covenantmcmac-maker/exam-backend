@@ -161,29 +161,6 @@ async function main() {
       const own = (await get('leaderboard', admin)).body;
       check('admin can contact the winner', own.rows[0].email === 's2@test.com' && own.rows[0].matricNumber === 'MAT2' && own.eligibleQuestions === 6, JSON.stringify(own));
       check('last period is separate', (await get('leaderboard?period=week&previous=true', s1)).body.players === 0);
-
-      console.log('\nPast papers feed the bank');
-      const newQ = async (text) => {
-        const r = (await api('POST', '/api/questions', { token: admin, body: { subject: 'Bio', questionText: text, questionType: 'true-false',
-          options: [{ text: 'True', isCorrect: true }, { text: 'False', isCorrect: false }] } })).body;
-        return r._id || r.question?._id;
-      };
-      const inBank = async (id) => !!(await api('GET', `/api/questions/${id}`, { token: admin })).body.isPastQuestion;
-      const paper = async (id, extra) => (await api('POST', '/api/exams', { token: admin, body: { title: 'P', subject: 'Bio', duration: 10, year: 2025,
-        questions: [{ question: id, points: 1 }], settings: {}, ...extra } })).body.exam;
-      const [a, b, c] = [await newQ('A'), await newQ('B'), await newQ('C')];
-      const draft = await paper(a, { source: 'past' });
-      check('unpublished paper adds nothing', !(await inBank(a)));
-      await api('PATCH', `/api/exams/${draft._id}/publish`, { token: admin, body: { isPublished: true } });
-      check('publishing adds its questions', await inBank(a));
-      const listed = await paper(b, {});
-      check('ordinary exam adds nothing', !(await inBank(b)));
-      const sold = await api('POST', `/api/exams/${listed._id}/sell-as-past`, { token: admin, body: { entryFee: 300 } });
-      check('selling as past question adds them', sold.status === 200 && await inBank(b), JSON.stringify(sold.body));
-      await api('PUT', `/api/exams/${draft._id}`, { token: admin, body: { questions: [{ question: a, points: 1 }, { question: c, points: 1 }] } });
-      check('question added to a listed paper joins the bank', await inBank(c));
-      const q = (await api('GET', `/api/questions/${b}`, { token: admin })).body;
-      check('takes the paper year', q.pastQuestionYear === 2025, JSON.stringify(q));
     }
   } finally {
     server.kill();

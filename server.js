@@ -8,7 +8,6 @@ const path = require('path');
 dotenv.config();
 
 const backfillSubject = require('./scripts/backfill-subject');
-const { backfillPastBank } = require('./services/past-papers');
 
 // Create express app
 const app = express();
@@ -52,11 +51,6 @@ mongoose.connect(process.env.MONGODB_URI)
       await backfillSubject({ log: console.log });
     } catch (err) {
       console.warn('⚠️ Subject backfill failed; continuing startup:', err);
-    }
-    try {
-      await backfillPastBank({ log: console.log });
-    } catch (err) {
-      console.warn('⚠️ Past paper backfill failed; continuing startup:', err);
     }
   })
   .catch(err => console.log('❌ MongoDB Connection Error:', err));
