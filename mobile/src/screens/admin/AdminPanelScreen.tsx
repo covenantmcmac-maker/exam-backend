@@ -853,6 +853,7 @@ export default function AdminPanelScreen() {
 
             <View style={[styles.statRow, { marginTop: spacing.md }]}>
               <StatTile label="Completed" value={stats?.completedAttempts ?? 0} tint={colors.success} />
+              <StatTile label="Registered schools" value={stats?.totalSchools ?? 0} tint={colors.accent} />
             </View>
 
             <Text style={styles.sectionLabel}>Revenue</Text>

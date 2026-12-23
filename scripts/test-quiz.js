@@ -165,6 +165,8 @@ async function main() {
       check('student cannot probe answers', (await api('POST', '/api/questions/past-questions/practice/submit', { token: s1, body: { answers: [{ questionId: ids[0], selectedOption: 0 }] } })).status === 403);
       check('admin still can', (await api('GET', '/api/questions/past-questions', { token: admin })).status === 200);
 
+      check('admin stats count schools', (await api('GET', '/api/admin/stats', { token: admin })).body.totalSchools === 1);
+
       console.log('\nPlaying');
       const before = (await get('today', s1)).body;
       check('quiz ready but hidden until started', before.available && !before.questions && before.total === 5, JSON.stringify(before));
