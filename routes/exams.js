@@ -1,5 +1,6 @@
 const router = require('express').Router();
 const Exam = require('../models/Exam');
+const { addToPastBank } = require('../services/past-papers');
 const ExamAttempt = require('../models/ExamAttempt');
 const Payment = require('../models/Payment');
 const { auth, authorize } = require('../middleware/auth');
@@ -67,6 +68,7 @@ router.post('/', auth, authorize('teacher', 'admin'), async (req, res) => {
 
     exam.settings.totalMarks = totalMarks;
     await exam.save();
+    await addToPastBank(exam);
 
     res.status(201).json({
       message: 'Exam created successfully',
@@ -325,6 +327,7 @@ router.post('/:id/sell-as-past', auth, authorize('teacher', 'admin'), async (req
     exam.accessCode = crypto.randomBytes(4).toString('hex').toUpperCase() + '_PQ';
 
     await exam.save();
+    await addToPastBank(exam);
 
     res.json({ message: 'Exam listed as a past question for sale.', exam });
   } catch (error) {
@@ -524,6 +527,7 @@ router.patch('/:id/publish', auth, authorize('teacher', 'admin'), async (req, re
     if (!exam) {
       return res.status(404).json({ message: 'Exam not found' });
     }
+    await addToPastBank(exam);
     res.json({ message: 'Exam updated successfully', exam });
   } catch (error) {
     res.status(500).json({ message: 'Error updating exam' });
@@ -622,6 +626,7 @@ router.put('/:id', auth, authorize('teacher', 'admin'), async (req, res) => {
     }
 
     await exam.save();
+    await addToPastBank(exam);
 
     res.json({
       message: 'Exam updated successfully',
