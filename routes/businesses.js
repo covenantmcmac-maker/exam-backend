@@ -1,6 +1,7 @@
 const router = require('express').Router();
 const Business = require('../models/Business');
 const { auth, authorize } = require('../middleware/auth');
+const { PLATFORMS, toLink } = require('../services/social-links');
 
 const MONTH_MS = 30 * 24 * 60 * 60 * 1000;
 const PHOTO = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/]+=*)$/;
@@ -13,6 +14,12 @@ function toWhatsappNumber(input) {
   return /^[1-9]\d{9,14}$/.test(digits) ? digits : null;
 }
 
+const linksOf = (b) => Object.fromEntries(
+  Object.keys(PLATFORMS).filter(key => b.links?.[key]).map(key => [key, b.links[key]])
+);
+const hasContact = (b) => !!b.whatsapp || Object.keys(linksOf(b)).length > 0;
+const NO_CONTACT = 'Add a WhatsApp number or at least one link';
+
 const live = () => ({ isActive: true, expiresAt: { $gt: new Date() } });
 
 /** What the app receives. View and tap counts are for the admin only. */
@@ -22,7 +29,8 @@ function present(b, isAdmin) {
     name: b.name,
     description: b.description,
     category: b.category,
-    whatsapp: b.whatsapp,
+    whatsapp: b.whatsapp || '',
+    links: linksOf(b),
     featured: b.featured,
     photoPath: b.photoVersion ? `/api/businesses/${b._id}/photo?v=${b.photoVersion}` : null,
     ...(isAdmin
@@ -46,9 +54,21 @@ function readFields(body, { creating }) {
   const error = text('name', 80) || text('description', 300) || text('category', 40);
   if (error) return { error };
   if ((creating || body.name !== undefined) && !fields.name) return { error: 'Enter the business name' };
-  if (creating || body.whatsapp !== undefined) {
-    fields.whatsapp = toWhatsappNumber(body.whatsapp);
-    if (!fields.whatsapp) return { error: 'Enter a valid WhatsApp number' };
+  if (body.whatsapp !== undefined) {
+    const given = String(body.whatsapp || '').trim();
+    fields.whatsapp = given ? toWhatsappNumber(given) : '';
+    if (fields.whatsapp === null) return { error: 'Enter a valid WhatsApp number' };
+  }
+  // When sent, `links` replaces the whole set; blank ones are removed.
+  if (body.links !== undefined) {
+    fields.links = {};
+    for (const [key, { label }] of Object.entries(PLATFORMS)) {
+      const given = String(body.links?.[key] || '').trim();
+      if (!given) continue;
+      const link = toLink(key, given);
+      if (!link) return { error: `Enter a valid ${label} ${key === 'website' ? 'address' : 'user name or link'}` };
+      fields.links[key] = link;
+    }
   }
   for (const key of ['featured', 'isActive']) {
     if (typeof body[key] === 'boolean') fields[key] = body[key];
@@ -72,7 +92,7 @@ const route = (handler) => async (req, res) => {
     // Mongoose throws this for an id that is not an id at all.
     if (error.name === 'CastError') return res.status(404).json({ message: 'Business not found' });
     console.error('Business error:', error);
-    res.status(500).json({ message: 'Something went wrong with student businesses' });
+    res.status(500).json({ message: 'Something went wrong with the Marketplace' });
   }
 };
 
@@ -114,6 +134,7 @@ router.post('/:id/tap', auth, route(async (req, res) => {
 router.post('/', auth, authorize('admin'), route(async (req, res) => {
   const { error, fields } = readFields(req.body, { creating: true });
   if (error) return res.status(400).json({ message: error });
+  if (!hasContact(fields)) return res.status(400).json({ message: NO_CONTACT });
   const months = req.body.months ?? 1;
   if (!validMonths(months)) return res.status(400).json({ message: 'Choose 1 to 12 months' });
   const business = await Business.create({ ...fields, expiresAt: new Date(Date.now() + months * MONTH_MS) });
@@ -126,6 +147,7 @@ router.patch('/:id', auth, authorize('admin'), route(async (req, res) => {
   const { error, fields } = readFields(req.body, { creating: false });
   if (error) return res.status(400).json({ message: error });
   Object.assign(business, fields);
+  if (!hasContact(business)) return res.status(400).json({ message: NO_CONTACT });
   const { renewMonths } = req.body;
   if (renewMonths !== undefined) {
     if (!validMonths(renewMonths)) return res.status(400).json({ message: 'Choose 1 to 12 months' });

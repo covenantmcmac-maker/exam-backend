@@ -3,7 +3,7 @@ import { Linking, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect } from '@react-navigation/native';
 import { Button, Card, EmptyState, ErrorNote, Field, Loading } from '../components/ui';
-import { BusinessSummary } from '../components/FeaturedBusiness';
+import { BusinessSummary, SOCIALS } from '../components/FeaturedBusiness';
 import { useDialog } from '../components/Dialog';
 import { useAuth } from '../context/AuthContext';
 import { businessesApi } from '../api/endpoints';
@@ -11,11 +11,18 @@ import { canPickPhoto, pickPhoto } from '../utils/pickPhoto';
 import { spacing } from '../theme';
 import { useColors } from '../context/ThemeContext';
 import type { Colors } from '../theme';
-import type { Business, BusinessInput } from '../api/types';
+import type { Business, BusinessInput, SocialLinks } from '../api/types';
 
-const BLANK = { name: '', category: '', description: '', whatsapp: '', featured: false };
+const BLANK = {
+  name: '',
+  category: '',
+  description: '',
+  whatsapp: '',
+  links: {} as SocialLinks,
+  featured: false,
+};
 const ADVERTISE_URL = `https://wa.me/2348106318820?text=${encodeURIComponent(
-  'Hello, I would like to list my business on MAC Multimedia Exams.'
+  'Hello, I would like to list my business on the MAC Multimedia Exams Marketplace.'
 )}`;
 
 export default function BusinessesScreen() {
@@ -103,6 +110,7 @@ export default function BusinessesScreen() {
       category: b.category,
       description: b.description,
       whatsapp: b.whatsapp,
+      links: b.links ?? {},
       featured: b.featured,
     });
   };
@@ -122,7 +130,7 @@ export default function BusinessesScreen() {
     return `${state} · ${expired ? 'ended' : 'ends'} ${date}${b.featured ? ' · Featured' : ''}`;
   };
 
-  if (loading) return <Loading text="Loading businesses…" />;
+  if (loading) return <Loading text="Loading the Marketplace…" />;
 
   return (
     <SafeAreaView style={styles.safe} edges={['bottom']}>
@@ -143,6 +151,12 @@ export default function BusinessesScreen() {
             <Field label="WhatsApp number" value={form.whatsapp} keyboardType="phone-pad"
               accessibilityLabel="WhatsApp number" placeholder="0803 000 0000"
               onChangeText={(whatsapp) => setForm((f) => ({ ...f, whatsapp }))} />
+            <Text style={styles.meta}>Add WhatsApp, any of the links below, or both.</Text>
+            {SOCIALS.map(({ key, label, hint }) => (
+              <Field key={key} label={`${label} (optional)`} value={form.links[key] ?? ''} placeholder={hint}
+                accessibilityLabel={label} autoCapitalize="none" autoCorrect={false}
+                onChangeText={(value) => setForm((f) => ({ ...f, links: { ...f.links, [key]: value } }))} />
+            ))}
             {!editing && (
               <Field label="Months paid for (1 to 12)" value={months} keyboardType="number-pad"
                 accessibilityLabel="Months paid for" onChangeText={setMonths} />
@@ -167,7 +181,7 @@ export default function BusinessesScreen() {
         )}
 
         {items.length === 0 && !error && (
-          <EmptyState icon="🛍️" title="No businesses yet" subtitle="Student businesses will appear here." />
+          <EmptyState icon="🛍️" title="No businesses yet" subtitle="Businesses will appear here." />
         )}
 
         {items.map((b) => (
@@ -177,7 +191,7 @@ export default function BusinessesScreen() {
               <>
                 <Text style={[styles.meta, { marginTop: spacing.md }]}>{statusLine(b)}</Text>
                 <Text style={styles.meta}>
-                  Shown {b.views} times · {b.taps} WhatsApp taps
+                  Shown {b.views} times · {b.taps} contact taps
                 </Text>
                 <View style={styles.buttons}>
                   <Button title="Edit" size="sm" variant="secondary" onPress={() => edit(b)} />

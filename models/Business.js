@@ -6,7 +6,16 @@ const businessSchema = new mongoose.Schema({
   description: { type: String, default: '' },
   category: { type: String, default: '' },
   // Digits only, with country code, ready for a wa.me link.
-  whatsapp: { type: String, required: true },
+  whatsapp: { type: String, default: '' },
+  // Full https addresses. A listing has at least one of these or WhatsApp.
+  links: {
+    instagram: String,
+    facebook: String,
+    tiktok: String,
+    x: String,
+    telegram: String,
+    website: String
+  },
   // data:image/...;base64 — resized in the browser before upload.
   photo: String,
   photoVersion: { type: Number, default: 0 },

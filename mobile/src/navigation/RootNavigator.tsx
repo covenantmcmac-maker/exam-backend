@@ -277,7 +277,7 @@ export default function RootNavigator() {
             <RootStack.Screen
               name="Businesses"
               component={BusinessesScreen}
-              options={{ title: 'Student Businesses' }}
+              options={{ title: 'Marketplace' }}
             />
             <RootStack.Screen name="Quiz" component={QuizScreen} options={{ title: 'Daily quiz' }} />
             <RootStack.Screen
