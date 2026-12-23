@@ -29,6 +29,37 @@ async function api(method, url, { token, body } = {}) {
   return { status: res.status, body: await res.json().catch(() => null) };
 }
 
+/** Before the start date the quiz works, but nothing counts on the leaderboard. */
+async function beforeTheStart() {
+  console.log('\nBefore the competition starts');
+  const server = spawn('node', [path.join(__dirname, 'run-with-stub.js')], {
+    env: { ...process.env, PORT: String(PORT), JWT_SECRET: 'test-secret', MONGO_URI: 'stub', STUB_SEED_SCHOOL: 'true',
+      STUB_ADMIN_EMAIL: 'admin@test.com', PAYSTACK_SECRET_KEY: '', REGISTRATION_FEE: '0', STUDENT_REGISTRATION_FEE: '0',
+      LEADERBOARD_START: '99990104' },
+    stdio: ['ignore', 'ignore', 'inherit'],
+  });
+  try {
+    for (let i = 0; i < 100; i++) {
+      if (await api('GET', '/api/config').catch(() => null)) break;
+      await sleep(100);
+    }
+    const admin = (await api('POST', '/api/auth/login', { body: { email: 'admin@test.com', password: 'secret123' } })).body.token;
+    const token = (await api('POST', '/api/auth/register', { body: { name: 'Early Bird', email: 'e@test.com', password: 'secret123',
+      matricNumber: 'E1', schoolId: '000000000000000000000001' } })).body.token;
+    for (let i = 0; i < 5; i++) {
+      await api('POST', '/api/questions', { token: admin, body: { subject: 'Bio', questionText: `Q${i}`, questionType: 'true-false',
+        isPastQuestion: true, options: [{ text: 'True', isCorrect: true }, { text: 'False', isCorrect: false }] } });
+    }
+    const quiz = (await api('POST', '/api/quiz/start', { token })).body;
+    const sent = await api('POST', '/api/quiz/submit', { token, body: { day: quiz.day, answers: [0, 0, 0, 0, 0] } });
+    check('quiz can be played', sent.body.score === 5, JSON.stringify(sent.body));
+    const board = (await api('GET', '/api/quiz/leaderboard', { token })).body;
+    check('leaderboard waits for the start date', board.startsOn === 99990104 && board.players === 0 && !board.mine, JSON.stringify(board));
+  } finally {
+    server.kill();
+  }
+}
+
 async function main() {
   const server = spawn('node', [path.join(__dirname, 'run-with-stub.js')], {
     env: {
@@ -37,6 +68,8 @@ async function main() {
       JWT_SECRET: 'test-secret',
       MONGO_URI: 'stub',
       STUB_SEED_SCHOOL: 'true',
+      // Count every day, so scores made by this run appear.
+      LEADERBOARD_START: process.env.LEADERBOARD_START || '0',
       STUB_ADMIN_EMAIL: 'admin@test.com',
       PAYSTACK_SECRET_KEY: '',
       REGISTRATION_FEE: '0',
@@ -160,11 +193,17 @@ async function main() {
       check('students see no emails or matric numbers', !/@|MAT/.test(JSON.stringify(pub)) && pub.eligibleQuestions === undefined);
       const own = (await get('leaderboard', admin)).body;
       check('admin can contact the winner', own.rows[0].email === 's2@test.com' && own.rows[0].matricNumber === 'MAT2' && own.eligibleQuestions === 6, JSON.stringify(own));
+      check('no start notice once running', own.startsOn === null);
       check('last period is separate', (await get('leaderboard?period=week&previous=true', s1)).body.players === 0);
+      const s2Id = (await api('GET', '/api/auth/me', { token: s2 })).body;
+      const gone = await api('DELETE', `/api/admin/users/${s2Id._id || s2Id.id || s2Id.user?._id || s2Id.user?.id}`, { token: admin });
+      const left = (await get('leaderboard', s1)).body;
+      check('removing an account moves the rest up', gone.status === 200 && left.players === 1 && left.rows[0].rank === 1 && left.mine.rank === 1, JSON.stringify([gone.body, left]));
     }
   } finally {
     server.kill();
   }
+  await beforeTheStart();
   console.log(`\n${passed} passed, ${failed} failed`);
   process.exit(failed ? 1 : 0);
 }

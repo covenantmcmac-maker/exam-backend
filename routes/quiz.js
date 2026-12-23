@@ -9,6 +9,8 @@ const { today, shift, periodRange, streakFrom } = require('../services/quiz-date
 
 const SIZE = 5;
 const TOP = 10;
+// The quiz can be played any time; only days from this one count for prizes.
+const LEADERBOARD_START = Number(process.env.LEADERBOARD_START ?? 20270104);
 
 /** Only questions moved to Past Questions, with exactly one right option. */
 async function eligibleQuestions() {
@@ -179,20 +181,19 @@ router.get('/leaderboard', auth, route(async (req, res) => {
   const isAdmin = req.user.role === 'admin';
 
   const totals = await QuizEntry.aggregate([
-    { $match: { day: { $gte: range.from, $lte: range.to }, submittedAt: { $exists: true } } },
+    { $match: { day: { $gte: Math.max(range.from, LEADERBOARD_START), $lte: range.to }, submittedAt: { $exists: true } } },
     { $group: { _id: '$user', points: { $sum: '$score' }, seconds: { $sum: '$seconds' }, days: { $sum: 1 } } },
     { $sort: { points: -1, seconds: 1 } }
   ]);
 
-  const myIndex = totals.findIndex(t => String(t._id) === String(req.user._id));
-  // Fetch a few extra in case a listed account has since been deleted.
-  const wanted = totals.slice(0, TOP * 3).map(t => t._id);
-  if (myIndex >= 0) wanted.push(totals[myIndex]._id);
-  const users = await User.find({ _id: { $in: wanted } })
+  const users = await User.find({ _id: { $in: totals.map(t => t._id) } })
     .select('name email matricNumber school')
     .populate('school', 'name')
     .lean();
   const byId = new Map(users.map(u => [String(u._id), u]));
+  // Removing an account (a duplicate, say) moves everyone below it up.
+  const ranked = totals.filter(t => byId.has(String(t._id)));
+  const myIndex = ranked.findIndex(t => String(t._id) === String(req.user._id));
 
   const row = (t, index) => {
     const u = byId.get(String(t._id));
@@ -208,15 +209,15 @@ router.get('/leaderboard', auth, route(async (req, res) => {
       ...(isAdmin ? { email: u.email, matricNumber: u.matricNumber || '' } : {})
     };
   };
-  const known = totals.filter(t => byId.has(String(t._id)));
-  const rows = known.slice(0, TOP).map((t) => row(t, totals.indexOf(t)));
 
   res.json({
     period,
     ...range,
-    players: totals.length,
-    rows,
-    mine: myIndex >= 0 && byId.has(String(totals[myIndex]._id)) ? row(totals[myIndex], myIndex) : null,
+    // Set only while the competition has not begun.
+    startsOn: today() < LEADERBOARD_START ? LEADERBOARD_START : null,
+    players: ranked.length,
+    rows: ranked.slice(0, TOP).map(row),
+    mine: myIndex >= 0 ? row(ranked[myIndex], myIndex) : null,
     ...(isAdmin ? { eligibleQuestions: (await eligibleQuestions()).length } : {})
   });
 }));

@@ -198,12 +198,17 @@ export default function QuizScreen() {
                   onPress={() => setPrevious((v) => !v)}
                 />
               </View>
-              {board && (
+              {board?.startsOn ? (
+                <Text style={styles.body}>
+                  The competition starts on {dayLabel(board.startsOn)}. You can play the daily quiz
+                  now, but scores before then don't count.
+                </Text>
+              ) : board && (
                 <Text style={styles.meta}>
                   {dayLabel(board.from)} – {dayLabel(board.to)} · {board.players} player(s)
                 </Text>
               )}
-              {board?.rows.length === 0 && <Text style={styles.meta}>No scores yet.</Text>}
+              {board && !board.startsOn && board.rows.length === 0 && <Text style={styles.meta}>No scores yet.</Text>}
               {board?.rows.map(boardRow)}
               {board?.mine && board.mine.rank > 10 && boardRow(board.mine)}
               <Text style={styles.foot}>
