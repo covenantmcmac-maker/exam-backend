@@ -15,6 +15,7 @@ import { Loading } from '../components/ui';
 import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
 import AboutScreen from '../screens/AboutScreen';
+import BusinessesScreen from '../screens/BusinessesScreen';
 import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import MarkAttemptScreen from '../screens/teacher/MarkAttemptScreen';
 import MustChangePasswordScreen from '../screens/auth/MustChangePasswordScreen';
@@ -270,6 +271,11 @@ export default function RootNavigator() {
               name="About"
               component={AboutScreen}
               options={{ title: 'About' }}
+            />
+            <RootStack.Screen
+              name="Businesses"
+              component={BusinessesScreen}
+              options={{ title: 'Student Businesses' }}
             />
             <RootStack.Screen
               name="MarkAttempt"

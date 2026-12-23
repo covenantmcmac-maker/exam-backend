@@ -45,6 +45,7 @@ export type RootStackParamList = {
   ExamBuilder: { examId?: string; source?: 'teacher' | 'past' } | undefined;
   ExamStats: { examId: string; title?: string };
   MarkAttempt: { attemptId: string };
+  Businesses: undefined;
   About: undefined;
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;
