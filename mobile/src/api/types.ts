@@ -389,3 +389,30 @@ export interface AdminStats {
     currency: string;
   };
 }
+
+export interface Business {
+  _id: string;
+  name: string;
+  description: string;
+  category: string;
+  whatsapp: string;
+  featured: boolean;
+  photoPath: string | null;
+  /** Admin only. */
+  isActive?: boolean;
+  expiresAt?: string;
+  views?: number;
+  taps?: number;
+}
+
+export interface BusinessInput {
+  name?: string;
+  description?: string;
+  category?: string;
+  whatsapp?: string;
+  featured?: boolean;
+  photo?: string;
+  isActive?: boolean;
+  months?: number;
+  renewMonths?: number;
+}

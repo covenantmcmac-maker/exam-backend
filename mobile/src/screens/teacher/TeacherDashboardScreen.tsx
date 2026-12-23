@@ -8,6 +8,7 @@ import { examsApi, questionsApi } from '../../api/endpoints';
 import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import { SecurityQuestionReminder } from '../../components/SecurityQuestion';
+import FeaturedBusiness from '../../components/FeaturedBusiness';
 import type { Colors } from '../../theme';
 import type { Exam } from '../../api/types';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -65,6 +66,8 @@ export default function TeacherDashboardScreen({ navigation }: Props) {
         <Text style={styles.subtitle}>Here&apos;s your teaching overview.</Text>
 
         {user?.role === 'teacher' && <SecurityQuestionReminder />}
+
+        <FeaturedBusiness />
 
         <View style={styles.statRow}>
           <StatTile label="Total exams" value={exams.length} />

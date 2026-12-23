@@ -24,6 +24,8 @@ import type {
   VerifyPaymentResult,
   MarkingSheet,
   QuestionStat,
+  Business,
+  BusinessInput,
 } from './types';
 
 /* ----------------------------------------------------------------- config */
@@ -588,4 +590,16 @@ export const adminApi = {
 
   bulkDeletePast: (questionIds: string[]) =>
     request<{ message: string; deletedCount: number }>(`/api/admin/past-questions/bulk-delete`, { method: 'POST', body: { questionIds } }),
+};
+
+export const businessesApi = {
+  list: () => request<{ businesses: Business[] }>('/api/businesses'),
+  featured: () => request<{ business: Business | null }>('/api/businesses/featured'),
+  tap: (id: string) => request<null>(`/api/businesses/${id}/tap`, { method: 'POST' }),
+  create: (input: BusinessInput) =>
+    request<{ business: Business }>('/api/businesses', { method: 'POST', body: input }),
+  update: (id: string, input: BusinessInput) =>
+    request<{ business: Business }>(`/api/businesses/${id}`, { method: 'PATCH', body: input }),
+  remove: (id: string) =>
+    request<{ message: string }>(`/api/businesses/${id}`, { method: 'DELETE' }),
 };
