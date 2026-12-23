@@ -813,47 +813,22 @@ export default function AdminPanelScreen() {
           <>
             <View style={styles.statRow}>
               <StatTile label="Users" value={stats?.totalUsers ?? 0} />
+              <StatTile label="Registered schools" value={stats?.totalSchools ?? 0} tint={colors.accent} />
               <StatTile label="Students" value={stats?.totalStudents ?? 0} tint={colors.success} />
-              <StatTile label="Teachers" value={stats?.totalTeachers ?? 0} tint={colors.accent} />
             </View>
             <View style={[styles.statRow, { marginTop: spacing.md }]}>
+              <StatTile label="Teachers" value={stats?.totalTeachers ?? 0} tint={colors.accent} />
               <StatTile label="Admins" value={stats?.totalAdmins ?? 0} tint={colors.danger} />
               <StatTile label="Exams" value={stats?.totalExams ?? 0} />
-              <StatTile label="Questions" value={stats?.totalQuestions ?? 0} tint={colors.warning} />
             </View>
             <View style={[styles.statRow, { marginTop: spacing.md }]}>
+              <StatTile label="Questions" value={stats?.totalQuestions ?? 0} tint={colors.warning} />
               <StatTile label="Active Qs" value={(stats as any)?.totalActiveQuestions ?? 0} />
               <StatTile label="Past Qs" value={(stats as any)?.totalPastQuestions ?? pastStats?.totalPast ?? 0} tint={colors.warning} />
-              <StatTile label="Attempts" value={stats?.totalAttempts ?? 0} />
             </View>
-
-            {(stats as any)?.pastByYear?.length > 0 && (
-              <Card style={{ marginTop: spacing.lg }}>
-                <Text style={styles.cardTitle}>📚 Past Questions by Year</Text>
-                {((stats as any).pastByYear as { _id: number; count: number }[]).map((y) => (
-                  <View key={y._id} style={styles.statLine}>
-                    <Text style={styles.statLineLabel}>{y._id}</Text>
-                    <Text style={styles.statLineValue}>{y.count}</Text>
-                  </View>
-                ))}
-              </Card>
-            )}
-
-            {(stats as any)?.pastBySubject?.length > 0 && (
-              <Card>
-                <Text style={styles.cardTitle}>📘 Past by Subject</Text>
-                {((stats as any).pastBySubject as { _id: string; count: number }[]).map((s) => (
-                  <View key={s._id || 'unspec'} style={styles.statLine}>
-                    <Text style={styles.statLineLabel}>{s._id || 'Unspecified'}</Text>
-                    <Text style={styles.statLineValue}>{s.count}</Text>
-                  </View>
-                ))}
-              </Card>
-            )}
-
             <View style={[styles.statRow, { marginTop: spacing.md }]}>
+              <StatTile label="Attempts" value={stats?.totalAttempts ?? 0} />
               <StatTile label="Completed" value={stats?.completedAttempts ?? 0} tint={colors.success} />
-              <StatTile label="Registered schools" value={stats?.totalSchools ?? 0} tint={colors.accent} />
             </View>
 
             <Text style={styles.sectionLabel}>Revenue</Text>
@@ -879,6 +854,30 @@ export default function AdminPanelScreen() {
               />
             </View>
             <Text style={styles.sectionNote}>Revenue includes student registration, entry, and review payments.</Text>
+
+            {(stats as any)?.pastByYear?.length > 0 && (
+              <Card style={{ marginTop: spacing.lg }}>
+                <Text style={styles.cardTitle}>📚 Past Questions by Year</Text>
+                {((stats as any).pastByYear as { _id: number; count: number }[]).map((y) => (
+                  <View key={y._id} style={styles.statLine}>
+                    <Text style={styles.statLineLabel}>{y._id}</Text>
+                    <Text style={styles.statLineValue}>{y.count}</Text>
+                  </View>
+                ))}
+              </Card>
+            )}
+
+            {(stats as any)?.pastBySubject?.length > 0 && (
+              <Card>
+                <Text style={styles.cardTitle}>📘 Past by Subject</Text>
+                {((stats as any).pastBySubject as { _id: string; count: number }[]).map((s) => (
+                  <View key={s._id || 'unspec'} style={styles.statLine}>
+                    <Text style={styles.statLineLabel}>{s._id || 'Unspecified'}</Text>
+                    <Text style={styles.statLineValue}>{s.count}</Text>
+                  </View>
+                ))}
+              </Card>
+            )}
           </>
         )}
 
