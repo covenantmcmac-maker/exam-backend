@@ -522,6 +522,10 @@ const server = http.createServer((req, res) => {
       case 'GET /api/businesses/featured':
         return send(res, 200, { business: null });
 
+      case 'POST /api/auth/ping':
+        res.writeHead(204, { 'Access-Control-Allow-Origin': '*' });
+        return res.end();
+
       case 'GET /api/config':
         return send(res, 200, {
           currency: 'NGN',

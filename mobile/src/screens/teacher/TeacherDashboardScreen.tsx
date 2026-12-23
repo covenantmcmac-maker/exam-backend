@@ -67,6 +67,12 @@ export default function TeacherDashboardScreen({ navigation }: Props) {
 
         {user?.role === 'teacher' && <SecurityQuestionReminder />}
 
+        <Button
+          title="Live monitor"
+          onPress={() => navigation.navigate('Live')}
+          style={{ marginBottom: spacing.sm }}
+        />
+
         <FeaturedBusiness />
 
         <View style={styles.statRow}>

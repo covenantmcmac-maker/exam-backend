@@ -26,6 +26,8 @@ import type {
   QuestionStat,
   Business,
   BusinessInput,
+  LiveAttempt,
+  OnlineUser,
 } from './types';
 
 /* ----------------------------------------------------------------- config */
@@ -56,6 +58,8 @@ interface AuthResponse {
 }
 
 export const authApi = {
+  ping: () => request<null>('/api/auth/ping', { method: 'POST' }),
+
   securityQuestion: () =>
     request<{ question: string | null; options: string[] }>('/api/auth/security-question'),
 
@@ -336,6 +340,11 @@ export const attemptsApi = {
     }),
 
   /** Sends every answer too, so a failed autosave cannot lose one. */
+  status: (attemptId: string) =>
+    request<{ status: string; stopped: boolean; reason: string }>(
+      `/api/attempts/${attemptId}/status`
+    ),
+
   submit: (attemptId: string, answers?: AnswerPayload[]) =>
     request<SubmitResult>(`/api/attempts/${attemptId}/submit`, {
       method: 'POST',
@@ -602,4 +611,14 @@ export const businessesApi = {
     request<{ business: Business }>(`/api/businesses/${id}`, { method: 'PATCH', body: input }),
   remove: (id: string) =>
     request<{ message: string }>(`/api/businesses/${id}`, { method: 'DELETE' }),
+};
+
+export const monitorApi = {
+  exams: () => request<{ attempts: LiveAttempt[] }>('/api/monitor/exams'),
+  online: () => request<{ count: number; users: OnlineUser[] }>('/api/monitor/online'),
+  stop: (attemptId: string, reason: string) =>
+    request<{ message: string }>(`/api/monitor/attempts/${attemptId}/stop`, {
+      method: 'POST',
+      body: { reason },
+    }),
 };

@@ -282,6 +282,13 @@ export default function ExamStatsScreen({ route, navigation }: Props) {
                   </Text>
                 )}
 
+                {!!a.stoppedAt && (
+                  <Text style={styles.securityMeta}>
+                    Stopped by {a.stoppedByName}
+                    {a.stopReason ? `: ${a.stopReason}` : ''}
+                  </Text>
+                )}
+
                 {a.hasWrittenAnswers && (
                   <Button
                     title={a.pendingReview ? 'Mark answers' : 'Review marks'}

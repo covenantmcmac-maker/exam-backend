@@ -266,6 +266,9 @@ export interface ExamAttempt {
   /** Essay answers are still waiting for a teacher. */
   pendingReview?: boolean;
   hasWrittenAnswers?: boolean;
+  stoppedAt?: string;
+  stoppedByName?: string;
+  stopReason?: string;
 }
 
 export interface QuestionStat {
@@ -415,4 +418,26 @@ export interface BusinessInput {
   isActive?: boolean;
   months?: number;
   renewMonths?: number;
+}
+
+export interface LiveAttempt {
+  attemptId: string;
+  examTitle: string;
+  studentName: string;
+  matricNumber: string;
+  startedAt: string;
+  endsAt: string;
+  overdue: boolean;
+  online: boolean;
+  total: number;
+  answered: number;
+  warnings: number;
+}
+
+export interface OnlineUser {
+  _id: string;
+  name: string;
+  role: string;
+  matricNumber: string;
+  school: string;
 }

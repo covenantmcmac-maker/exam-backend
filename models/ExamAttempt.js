@@ -48,6 +48,10 @@ const examAttemptSchema = new mongoose.Schema({
       default: false
     }
   },
+  // Set when a teacher or admin ended the exam. Blocks a restart.
+  stoppedAt: Date,
+  stoppedByName: String,
+  stopReason: String,
   // True while any essay answer is still waiting for a teacher.
   pendingReview: Boolean,
   score: {

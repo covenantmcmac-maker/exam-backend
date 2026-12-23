@@ -49,6 +49,8 @@ const userSchema = new mongoose.Schema({
   // created before approval existed have no value and stay approved.
   // Tokens issued before this are rejected (set by a password reset).
   sessionsValidAfter: Date,
+  // Last request from the app, for the admin's "users online" list.
+  lastSeenAt: Date,
   teacherStatus: {
     type: String,
     enum: ['pending', 'approved']

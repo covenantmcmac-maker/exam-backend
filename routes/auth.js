@@ -326,6 +326,9 @@ router.post('/reset-password', async (req, res) => {
   }
 });
 
+// Heartbeat while the app is open; the auth middleware records the visit.
+router.post('/ping', auth, (req, res) => res.status(204).end());
+
 // CHANGE PASSWORD
 router.patch('/change-password', auth, async (req, res) => {
   try {

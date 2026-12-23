@@ -1,6 +1,13 @@
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
 
+/** Note activity at most once a minute, without delaying the request. */
+function touchLastSeen(user) {
+  if (user.lastSeenAt && Date.now() - new Date(user.lastSeenAt).getTime() < 60000) return;
+  Promise.resolve(User.updateMany({ _id: user._id }, { $set: { lastSeenAt: new Date() } }))
+    .catch(err => console.error('Last seen update failed:', err.message));
+}
+
 async function resolveUserFromAuthHeader(req) {
   const token = req.header('Authorization')?.replace('Bearer ', '');
   if (!token) return { token: null, user: null, error: null, decoded: null };
@@ -17,6 +24,7 @@ async function resolveUserFromAuthHeader(req) {
     if (decoded.iat < validAfter) {
       return { token, user: null, error: 'Your password changed. Please sign in again.', decoded };
     }
+    touchLastSeen(user);
     return { token, user, error: null, decoded };
   } catch {
     return { token, user: null, error: 'Token is not valid', decoded: null };
