@@ -176,6 +176,17 @@ router.post('/start', auth, async (req, res) => {
       return res.json({ message: 'Resuming attempt', attempt: existingAttempt });
     }
 
+    const stopped = await ExamAttempt.findOne({
+      exam: examId,
+      student: req.user._id,
+      stoppedAt: { $exists: true }
+    });
+    if (stopped) {
+      return res.status(403).json({
+        message: 'Your exam was stopped. Ask your teacher or the admin if you need to retake it.'
+      });
+    }
+
     if (!(await requireExamAvailability(req, res, exam))) return;
 
     const attempt = new ExamAttempt({
@@ -193,6 +204,24 @@ router.post('/start', auth, async (req, res) => {
   } catch (error) {
     console.error('Start attempt error:', error);
     res.status(500).json({ message: 'Error starting exam' });
+  }
+});
+
+// Lets the exam screen notice that it has been stopped.
+router.get('/:attemptId/status', auth, async (req, res) => {
+  try {
+    const attempt = await ExamAttempt.findOne({
+      _id: req.params.attemptId,
+      student: req.user._id
+    });
+    if (!attempt) return res.status(404).json({ message: 'Attempt not found' });
+    res.json({
+      status: attempt.status,
+      stopped: !!attempt.stoppedAt,
+      reason: attempt.stopReason || ''
+    });
+  } catch (error) {
+    res.status(500).json({ message: 'Error checking exam' });
   }
 });
 
@@ -660,3 +689,5 @@ router.delete('/:attemptId', auth, authorize('teacher', 'admin'), async (req, re
 });
 
 module.exports = router;
+// Shared with the monitor routes so a stopped exam is marked the same way.
+module.exports.finalizeAttempt = finalizeAttempt;

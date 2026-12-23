@@ -1,3 +1,4 @@
+import { AppState } from 'react-native';
 import React, {
   createContext,
   useCallback,
@@ -74,6 +75,24 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       cancelled = true;
     };
   }, []);
+
+  // Heartbeat so the admin can see who is online. Only while the app is in view.
+  const signedIn = !!user;
+  useEffect(() => {
+    if (!signedIn) return;
+    const ping = () => {
+      if (AppState.currentState !== 'background') void authApi.ping().catch(() => undefined);
+    };
+    const timer = setInterval(ping, 60000);
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') ping();
+    });
+    ping();
+    return () => {
+      clearInterval(timer);
+      sub.remove();
+    };
+  }, [signedIn]);
 
   // Any 401 from the API drops the session.
   useEffect(() => {

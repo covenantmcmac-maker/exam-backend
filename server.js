@@ -89,6 +89,7 @@ app.use('/api/exams', require('./routes/exams'));
 app.use('/api/attempts', require('./routes/attempts'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api/businesses', require('./routes/businesses'));
+app.use('/api/monitor', require('./routes/monitor'));
 app.use('/api/payments', require('./routes/payments'));
 
 // Error handling

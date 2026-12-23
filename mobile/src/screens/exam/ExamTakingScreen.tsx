@@ -341,6 +341,34 @@ export default function ExamTakingScreen({ route, navigation }: Props) {
     [dialog, openResult]
   );
 
+  /* ------------------------------------------------ stopped by the teacher */
+  useEffect(() => {
+    if (!attemptId) return;
+    const check = setInterval(async () => {
+      if (submittedRef.current) return;
+      try {
+        const state = await attemptsApi.status(attemptId);
+        if (!state.stopped || submittedRef.current) return;
+        submittedRef.current = true;
+        setSubmitting(true);
+        // Already submitted by the server; this fetches the result.
+        const res = await attemptsApi.submit(attemptId);
+        await dialog.notify(
+          'Exam stopped',
+          `Your exam was ended and your saved answers were submitted.${
+            state.reason ? ` Reason: ${state.reason}` : ''
+          }`
+        );
+        openResult(res);
+      } catch {
+        // Offline for now; the next check tries again.
+        submittedRef.current = false;
+        setSubmitting(false);
+      }
+    }, 15000);
+    return () => clearInterval(check);
+  }, [attemptId, dialog, openResult]);
+
   const sendSecurityFlagKeepAlive = useCallback((reason: string) => {
     const id = attemptIdRef.current;
     const token = tokenRef.current;
