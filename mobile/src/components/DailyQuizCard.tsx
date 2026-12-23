@@ -29,7 +29,7 @@ export default function DailyQuizCard() {
     ? 'No quiz today. Check back soon.'
     : quiz.done
       ? `Done: ${quiz.score} of ${quiz.total}. Come back tomorrow.`
-      : `${quiz.total} questions. Win weekly, monthly and semester gifts.`;
+      : `${quiz.total} questions. Play every day and climb the leaderboard.`;
 
   return (
     <Card>

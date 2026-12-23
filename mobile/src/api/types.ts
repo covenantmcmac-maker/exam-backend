@@ -474,6 +474,7 @@ export interface LeaderboardRow {
 export interface Leaderboard {
   from: number;
   to: number;
+  startsOn: number | null;
   players: number;
   rows: LeaderboardRow[];
   mine: LeaderboardRow | null;
