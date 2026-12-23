@@ -203,7 +203,7 @@ router.get('/past', auth, authorize('teacher', 'admin'), async (req, res) => {
 
 // GET /api/questions/past-questions - public pool of past questions (all creators)
 // Accessible to any authenticated user (students can practice, teachers can browse)
-router.get('/past-questions', auth, async (req, res) => {
+router.get('/past-questions', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const { page = 1, limit = 10000, search } = req.query;
     const filter = buildBaseFilter(req, { creatorScoped: false, defaultPast: true });
@@ -282,7 +282,7 @@ router.get('/past-questions/stats', auth, async (req, res) => {
 });
 
 // GET /api/questions/past-questions/practice/generate - generate random practice set from past questions
-router.get('/past-questions/practice/generate', auth, async (req, res) => {
+router.get('/past-questions/practice/generate', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const { count = 10, subject, difficulty, type, year, session, examType, category } = req.query;
 
@@ -329,7 +329,7 @@ router.get('/past-questions/practice/generate', auth, async (req, res) => {
 });
 
 // POST /api/questions/past-questions/practice/submit - grade a practice attempt
-router.post('/past-questions/practice/submit', auth, async (req, res) => {
+router.post('/past-questions/practice/submit', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const { answers } = req.body; // [{questionId, selectedOption?, textAnswer?}]
 
@@ -707,17 +707,11 @@ router.get('/', auth, authorize('teacher', 'admin'), async (req, res) => {
 });
 
 // GET SINGLE QUESTION
-router.get('/:id', auth, async (req, res) => {
+router.get('/:id', auth, authorize('teacher', 'admin'), async (req, res) => {
   try {
     const filter = { _id: req.params.id };
-    if (req.user.role !== 'admin') {
-      // teacher can only fetch own, student can fetch if it's a past question
-      if (req.user.role === 'teacher') {
-        filter.creator = req.user._id;
-      } else {
-        filter.isPastQuestion = true;
-      }
-    }
+    // Teachers can only fetch their own.
+    if (req.user.role !== 'admin') filter.creator = req.user._id;
 
     const question = await Question.findOne(filter)
       .populate('creator', 'name')
@@ -727,8 +721,6 @@ router.get('/:id', auth, async (req, res) => {
       return res.status(404).json({ message: 'Question not found' });
     }
 
-    // If student, hide correct answer? For practice past questions we may want to show,
-    // but keep explanation visible only if allowed. For now return full.
     res.json(question);
   } catch (error) {
     res.status(500).json({ message: 'Error fetching question' });

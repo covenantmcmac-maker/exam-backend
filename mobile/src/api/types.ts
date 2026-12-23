@@ -441,3 +441,41 @@ export interface OnlineUser {
   matricNumber: string;
   school: string;
 }
+
+export interface QuizQuestion {
+  text: string;
+  options: { id: number; text: string }[];
+}
+
+export interface QuizToday {
+  available: boolean;
+  started: boolean;
+  done: boolean;
+  score: number | null;
+  total: number;
+  streak: number;
+  previous: {
+    day: number;
+    score: number;
+    questions: { text: string; correct: string; yours: string | null; explanation: string }[];
+  } | null;
+}
+
+export interface LeaderboardRow {
+  rank: number;
+  name: string;
+  school: string;
+  points: number;
+  me: boolean;
+  email?: string;
+  matricNumber?: string;
+}
+
+export interface Leaderboard {
+  from: number;
+  to: number;
+  players: number;
+  rows: LeaderboardRow[];
+  mine: LeaderboardRow | null;
+  eligibleQuestions?: number;
+}
