@@ -394,12 +394,16 @@ export interface AdminStats {
   };
 }
 
+export type SocialKey = 'instagram' | 'facebook' | 'tiktok' | 'x' | 'telegram' | 'website';
+export type SocialLinks = Partial<Record<SocialKey, string>>;
+
 export interface Business {
   _id: string;
   name: string;
   description: string;
   category: string;
   whatsapp: string;
+  links?: SocialLinks;
   featured: boolean;
   photoPath: string | null;
   /** Admin only. */
@@ -414,6 +418,7 @@ export interface BusinessInput {
   description?: string;
   category?: string;
   whatsapp?: string;
+  links?: SocialLinks;
   featured?: boolean;
   photo?: string;
   isActive?: boolean;

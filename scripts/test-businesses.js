@@ -143,6 +143,21 @@ async function main() {
     check('unfeatured stays listed, leaves home',
       (await list(s1)).length === 1
       && (await api('GET', '/api/businesses/featured', { token: s1 })).body.business === null);
+    const both = await patch(id, { links: { instagram: '@tola.bakes', tiktok: 'tolabakes', x: 'https://twitter.com/tola', website: 'tolabakes.com', facebook: '' } });
+    const links = both.body.business?.links || {};
+    check('user names and links become addresses',
+      links.instagram === 'https://instagram.com/tola.bakes' && links.tiktok === 'https://tiktok.com/@tolabakes'
+      && links.x === 'https://twitter.com/tola' && links.website === 'https://tolabakes.com/' && !('facebook' in links), JSON.stringify(both.body));
+    for (const [key, value] of [['instagram', 'https://evil.com/tola'], ['website', 'javascript:alert(1)'], ['facebook', 'Tola Bakes'], ['telegram', 't.me']]) {
+      check(`bad ${key} refused`, (await patch(id, { links: { [key]: value } })).status === 400);
+    }
+    check('students see the links', (await list(s1))[0].links.instagram === links.instagram);
+    check('WhatsApp can be removed when links remain', (await patch(id, { whatsapp: '' })).body.business?.whatsapp === '');
+    check('cannot remove every contact', (await patch(id, { links: {} })).status === 400);
+    check('needs some contact', (await add({ whatsapp: '' })).status === 400);
+    const social = await add({ whatsapp: undefined, links: { instagram: 'only.insta' } });
+    check('a business without WhatsApp is accepted', social.status === 201, JSON.stringify(social.body));
+    await api('DELETE', `/api/businesses/${social.body.business?._id}`, { token: admin });
     check('unknown id is 404', (await patch('nonsense', {})).status === 404);
     await api('DELETE', `/api/businesses/${id}`, { token: admin });
     check('admin removes it', (await list(admin)).length === 0);
