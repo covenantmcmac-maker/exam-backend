@@ -16,6 +16,7 @@ import LoginScreen from '../screens/auth/LoginScreen';
 import RegisterScreen from '../screens/auth/RegisterScreen';
 import AboutScreen from '../screens/AboutScreen';
 import BusinessesScreen from '../screens/BusinessesScreen';
+import QuizScreen from '../screens/QuizScreen';
 import LiveScreen from '../screens/LiveScreen';
 import ForgotPasswordScreen from '../screens/auth/ForgotPasswordScreen';
 import MarkAttemptScreen from '../screens/teacher/MarkAttemptScreen';
@@ -278,6 +279,7 @@ export default function RootNavigator() {
               component={BusinessesScreen}
               options={{ title: 'Student Businesses' }}
             />
+            <RootStack.Screen name="Quiz" component={QuizScreen} options={{ title: 'Daily quiz' }} />
             <RootStack.Screen
               name="Live"
               component={LiveScreen}

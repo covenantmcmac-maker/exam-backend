@@ -28,6 +28,9 @@ import type {
   BusinessInput,
   LiveAttempt,
   OnlineUser,
+  Leaderboard,
+  QuizQuestion,
+  QuizToday,
 } from './types';
 
 /* ----------------------------------------------------------------- config */
@@ -621,4 +624,17 @@ export const monitorApi = {
       method: 'POST',
       body: { reason },
     }),
+};
+
+export const quizApi = {
+  today: () => request<QuizToday>('/api/quiz/today'),
+  start: () =>
+    request<{ day: number; questions: QuizQuestion[] }>('/api/quiz/start', { method: 'POST' }),
+  submit: (day: number, answers: number[]) =>
+    request<{ score: number; total: number }>('/api/quiz/submit', {
+      method: 'POST',
+      body: { day, answers },
+    }),
+  leaderboard: (period: string, previous: boolean) =>
+    request<Leaderboard>(`/api/quiz/leaderboard?period=${period}&previous=${previous}`),
 };

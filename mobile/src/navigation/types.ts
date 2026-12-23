@@ -47,6 +47,7 @@ export type RootStackParamList = {
   MarkAttempt: { attemptId: string };
   Businesses: undefined;
   Live: undefined;
+  Quiz: undefined;
   About: undefined;
   QuestionEditor: { questionId?: string } | undefined;
   BulkImport: undefined;

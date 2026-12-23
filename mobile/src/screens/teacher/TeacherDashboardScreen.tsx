@@ -73,6 +73,15 @@ export default function TeacherDashboardScreen({ navigation }: Props) {
           style={{ marginBottom: spacing.sm }}
         />
 
+        {user?.role === 'admin' && (
+          <Button
+            title="Quiz leaderboard"
+            variant="secondary"
+            onPress={() => navigation.navigate('Quiz')}
+            style={{ marginBottom: spacing.sm }}
+          />
+        )}
+
         <FeaturedBusiness />
 
         <View style={styles.statRow}>
