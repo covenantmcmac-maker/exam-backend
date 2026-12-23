@@ -372,6 +372,7 @@ export interface AdminStats {
   totalStudents: number;
   totalAdmins: number;
   totalExams: number;
+  totalSchools?: number;
   totalQuestions: number;
   totalAttempts: number;
   completedAttempts: number;

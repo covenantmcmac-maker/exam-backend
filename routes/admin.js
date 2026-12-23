@@ -130,6 +130,7 @@ router.get('/stats', auth, authorize('admin'), async (req, res) => {
     const totalStudents = await User.countDocuments({ role: 'student' });
     const totalAdmins = await User.countDocuments({ role: 'admin' });
     const totalExams = await Exam.countDocuments();
+    const totalSchools = await School.countDocuments();
     const totalQuestions = await Question.countDocuments();
     // Questions created before the archive feature have no isPastQuestion
     // field; they are active unless they have been explicitly archived.
@@ -177,6 +178,7 @@ router.get('/stats', auth, authorize('admin'), async (req, res) => {
       totalStudents,
       totalAdmins,
       totalExams,
+      totalSchools,
       totalQuestions,
       totalActiveQuestions,
       totalPastQuestions,
