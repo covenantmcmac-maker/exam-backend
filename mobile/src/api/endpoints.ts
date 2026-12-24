@@ -606,7 +606,10 @@ export const adminApi = {
 
 export const businessesApi = {
   list: () => request<{ businesses: Business[] }>('/api/businesses'),
-  featured: () => request<{ business: Business | null }>('/api/businesses/featured'),
+  // An older server sends only `business`.
+  featured: () =>
+    request<{ businesses?: Business[]; business: Business | null }>('/api/businesses/featured'),
+  view: (id: string) => request<null>(`/api/businesses/${id}/view`, { method: 'POST' }),
   tap: (id: string) => request<null>(`/api/businesses/${id}/tap`, { method: 'POST' }),
   create: (input: BusinessInput) =>
     request<{ business: Business }>('/api/businesses', { method: 'POST', body: input }),
