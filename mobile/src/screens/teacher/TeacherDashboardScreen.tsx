@@ -9,6 +9,8 @@ import { radius, spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
 import { SecurityQuestionReminder } from '../../components/SecurityQuestion';
 import FeaturedBusiness from '../../components/FeaturedBusiness';
+import FestiveBanner from '../../components/festive/FestiveBanner';
+import HomeSnow from '../../components/festive/HomeSnow';
 import type { Colors } from '../../theme';
 import type { Exam } from '../../api/types';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -64,6 +66,8 @@ export default function TeacherDashboardScreen({ navigation }: Props) {
       >
         <Text style={styles.greeting}>Hi, {user?.name?.split(' ')[0] || 'Teacher'} 👋</Text>
         <Text style={styles.subtitle}>Here&apos;s your teaching overview.</Text>
+
+        <FestiveBanner />
 
         {user?.role === 'teacher' && <SecurityQuestionReminder />}
 
@@ -190,6 +194,7 @@ export default function TeacherDashboardScreen({ navigation }: Props) {
           ))
         )}
       </ScrollView>
+      <HomeSnow />
     </SafeAreaView>
   );
 }

@@ -16,6 +16,7 @@ import { ApiError } from '../../api/client';
 import { configApi } from '../../api/endpoints';
 import { spacing } from '../../theme';
 import { useColors } from '../../context/ThemeContext';
+import SantaHat from '../../components/festive/SantaHat';
 import type { Colors } from '../../theme';
 import { APP_NAME } from '../../config';
 import type { AppConfig } from '../../api/types';
@@ -218,7 +219,9 @@ export default function LoginScreen({ navigation }: Props) {
           keyboardShouldPersistTaps="handled"
         >
           <View style={styles.header}>
-            <Text style={styles.logo}>📝</Text>
+            <SantaHat>
+              <Text style={styles.logo}>📝</Text>
+            </SantaHat>
             <Text style={styles.appName}>{APP_NAME}</Text>
             <Text style={styles.tagline}>Sign in to continue</Text>
           </View>
