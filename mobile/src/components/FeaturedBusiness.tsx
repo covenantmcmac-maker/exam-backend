@@ -108,14 +108,20 @@ const PAUSE_AFTER_TOUCH_MS = 12000;
 const PEEK = 32;
 const GAP = spacing.sm;
 
-/** Swipeable row of adverts that also moves on by itself. */
+/** How long the row must be still before it is quietly re-centred. */
+const SETTLE_MS = 250;
+
+/**
+ * Endless swipeable row of adverts that also moves on by itself. The list is
+ * repeated, and once scrolling stops we jump (unseen) to the same card in the
+ * middle copy, so there is always more on both sides.
+ */
 function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
   const colors = useColors();
   const styles = useMemo(() => makeStyles(colors), [colors]);
   const focused = useIsFocused();
   const window = useWindowDimensions();
   const [width, setWidth] = useState(window.width - spacing.lg * 2);
-  const [index, setIndex] = useState(0);
   const box = useRef<View>(null);
   const scroller = useRef<ScrollView>(null);
   const current = useRef(0);
@@ -124,6 +130,12 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
   const counted = useRef(new Set<string>());
 
   const count = businesses.length;
+  // Few cards need more copies, so a quick swipe cannot reach an end.
+  const copies = count === 1 ? 1 : count < 4 ? 5 : 3;
+  const middle = count * Math.floor(copies / 2);
+  const slides = Array.from({ length: copies }, () => businesses).flat();
+  const touching = useRef(false);
+  const settle = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cardWidth = count > 1 ? width - PEEK : width;
   const step = cardWidth + GAP;
 
@@ -131,21 +143,44 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
     nextSlideAt.current = Date.now() + PAUSE_AFTER_TOUCH_MS;
   };
 
-  const goTo = (i: number) => {
-    const next = (i + count) % count;
-    current.current = next;
-    setIndex(next);
-    scroller.current?.scrollTo({ x: next * step, animated: true });
+  /** `current` is a position in the repeated list. */
+  const scrollToCurrent = (animated: boolean) =>
+    scroller.current?.scrollTo({ x: current.current * step, animated });
+
+  const recentre = () => {
+    const same = middle + (current.current % count);
+    if (same === current.current) return;
+    current.current = same;
+    scrollToCurrent(false);
   };
 
-  // A fresh list starts again from the first card.
+  const recentreWhenStill = () => {
+    clearTimeout(settle.current);
+    settle.current = setTimeout(() => {
+      if (!touching.current) recentre();
+    }, SETTLE_MS);
+  };
+
+  const move = (by: number) => {
+    recentre();
+    current.current += by;
+    scrollToCurrent(true);
+  };
+
+  // A fresh list starts again from the first business.
   useEffect(() => {
-    current.current = 0;
-    setIndex(0);
+    current.current = middle;
     counted.current.clear();
     nextSlideAt.current = Date.now() + SLIDE_EVERY_MS;
-    scroller.current?.scrollTo({ x: 0, animated: false });
+    scrollToCurrent(false);
   }, [businesses]);
+
+  // A new screen width must not move the row off its card.
+  useEffect(() => {
+    scrollToCurrent(false);
+  }, [step]);
+
+  useEffect(() => () => clearTimeout(settle.current), []);
 
   // Once a second: if the row is really on screen, count the card and maybe move on.
   useEffect(() => {
@@ -153,20 +188,20 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
     const timer = setInterval(() => {
       if (typeof document !== 'undefined' && document.hidden) return;
       box.current?.measureInWindow((_x, y, _w, height) => {
-        const middle = y + height / 2;
-        if (!height || middle < 0 || middle > window.height) {
+        const centre = y + height / 2;
+        if (!height || centre < 0 || centre > window.height) {
           // Not visible: wait, so the first card seen is not already leaving.
           nextSlideAt.current = Math.max(nextSlideAt.current, Date.now() + SLIDE_EVERY_MS);
           return;
         }
-        const shown = businesses[current.current];
+        const shown = businesses[current.current % count];
         if (shown && !counted.current.has(shown._id)) {
           counted.current.add(shown._id);
           void businessesApi.view(shown._id).catch(() => undefined);
         }
         if (count > 1 && !hovering.current && Date.now() >= nextSlideAt.current) {
           nextSlideAt.current = Date.now() + SLIDE_EVERY_MS;
-          goTo(current.current + 1);
+          move(1);
         }
       });
     }, 1000);
@@ -178,8 +213,20 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
       ref={box}
       collapsable={false}
       onLayout={(e) => setWidth(e.nativeEvent.layout.width)}
-      onTouchStart={pause}
-      onTouchEnd={pause}
+      onTouchStart={() => {
+        touching.current = true;
+        pause();
+      }}
+      onTouchEnd={() => {
+        touching.current = false;
+        pause();
+        recentreWhenStill();
+      }}
+      // Browsers cancel the touch when they take over to scroll.
+      onTouchCancel={() => {
+        touching.current = false;
+        recentreWhenStill();
+      }}
       onPointerEnter={(e) => {
         // A mouse resting on the advert holds it; a finger is handled above.
         if (e.nativeEvent.pointerType === 'mouse') hovering.current = true;
@@ -201,14 +248,19 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
         scrollEventThrottle={100}
         onScroll={(e) => {
           const at = Math.round(e.nativeEvent.contentOffset.x / step);
-          const next = Math.min(count - 1, Math.max(0, at));
-          current.current = next;
-          setIndex(next);
+          current.current = Math.min(slides.length - 1, Math.max(0, at));
+          if (count > 1) recentreWhenStill();
         }}
-        contentContainerStyle={{ gap: GAP, paddingRight: count > 1 ? PEEK - GAP : 0 }}
+        onContentSizeChange={() => scrollToCurrent(false)}
+        contentContainerStyle={{ gap: GAP }}
       >
-        {businesses.map((business) => (
-          <View key={business._id} style={{ width: cardWidth }}>
+        {slides.map((business, i) => (
+          <View
+            key={`${business._id}-${i}`}
+            style={{ width: cardWidth }}
+            // Screen readers hear each business once.
+            aria-hidden={i < middle || i >= middle + count}
+          >
             <Card style={styles.slide}>
               <BusinessSummary business={business} compact />
             </Card>
@@ -223,19 +275,16 @@ function SponsoredCarousel({ businesses }: { businesses: Business[] }) {
             variant="ghost"
             onPress={() => {
               pause();
-              goTo(current.current - 1);
+              move(-1);
             }}
           />
-          <Text style={styles.meta}>
-            {index + 1} of {count}
-          </Text>
           <Button
             title="Next ›"
             size="sm"
             variant="ghost"
             onPress={() => {
               pause();
-              goTo(current.current + 1);
+              move(1);
             }}
           />
         </View>
