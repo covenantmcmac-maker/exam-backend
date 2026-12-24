@@ -124,6 +124,9 @@ async function main() {
     check('photo is served as an image', img.status === 200 && img.headers.get('content-type').startsWith('image/png'));
     check('featured business offered for home', (await api('GET', '/api/businesses/featured', { token: s1 })).body.business?._id === id);
     check('student tap accepted', (await api('POST', `/api/businesses/${id}/tap`, { token: s1 })).status === 204);
+    check('asking for featured does not count as a view', (await list(admin))[0].views === 1);
+    await api('POST', `/api/businesses/${id}/view`, { token: s1 });
+    await api('POST', `/api/businesses/${id}/view`, { token: admin });
     await list(admin);
     await api('POST', `/api/businesses/${id}/tap`, { token: admin });
     let mine = (await list(admin))[0];
@@ -158,6 +161,15 @@ async function main() {
     const social = await add({ whatsapp: undefined, links: { instagram: 'only.insta' } });
     check('a business without WhatsApp is accepted', social.status === 201, JSON.stringify(social.body));
     await api('DELETE', `/api/businesses/${social.body.business?._id}`, { token: admin });
+    const extra = [];
+    for (const name of ['Two', 'Three']) extra.push((await add({ name, featured: true })).body.business._id);
+    await add({ name: 'Plain' });
+    await patch(id, { featured: true });
+    const home = (await api('GET', '/api/businesses/featured', { token: s1 })).body;
+    check('home gets every featured business only',
+      home.businesses.map(b => b.name).sort().join() === 'Three,Tola Bakes,Two', JSON.stringify(home));
+    check('older website still gets one', home.business?._id === home.businesses[0]._id);
+    for (const other of (await list(admin)).filter(b => b._id !== id)) await api('DELETE', `/api/businesses/${other._id}`, { token: admin });
     check('unknown id is 404', (await patch('nonsense', {})).status === 404);
     await api('DELETE', `/api/businesses/${id}`, { token: admin });
     check('admin removes it', (await list(admin)).length === 0);

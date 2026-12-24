@@ -106,12 +106,17 @@ router.get('/', auth, route(async (req, res) => {
   res.json({ businesses: list.map(b => present(b, isAdmin)) });
 }));
 
-// One featured business for the home screen, chosen at random so all get seen.
+// Featured businesses for the home screen, shuffled so none is always first.
+// Views are counted by /:id/view, once a card has actually been on screen.
 router.get('/featured', auth, route(async (req, res) => {
   const list = await Business.find({ ...live(), featured: true }).select('-photo').lean();
-  const pick = list[Math.floor(Math.random() * list.length)];
-  if (pick && req.user.role !== 'admin') await countViews([pick._id]);
-  res.json({ business: pick ? present(pick, false) : null });
+  for (let i = list.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [list[i], list[j]] = [list[j], list[i]];
+  }
+  const businesses = list.map(b => present(b, false));
+  // `business` keeps already-open older versions of the website working.
+  res.json({ businesses, business: businesses[0] || null });
 }));
 
 // No login: an <img> cannot send one, and these are adverts.
@@ -122,6 +127,11 @@ router.get('/:id/photo', route(async (req, res) => {
   res.set('Cache-Control', 'public, max-age=86400');
   res.set('X-Content-Type-Options', 'nosniff');
   res.type(match[1]).send(Buffer.from(match[2], 'base64'));
+}));
+
+router.post('/:id/view', auth, route(async (req, res) => {
+  if (req.user.role !== 'admin') await countViews([req.params.id]);
+  res.status(204).end();
 }));
 
 router.post('/:id/tap', auth, route(async (req, res) => {
