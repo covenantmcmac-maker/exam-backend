@@ -11,6 +11,8 @@ import { useColors } from '../../context/ThemeContext';
 import { SecurityQuestionReminder } from '../../components/SecurityQuestion';
 import FeaturedBusiness from '../../components/FeaturedBusiness';
 import DailyQuizCard from '../../components/DailyQuizCard';
+import FestiveBanner from '../../components/festive/FestiveBanner';
+import HomeSnow from '../../components/festive/HomeSnow';
 import type { Colors } from '../../theme';
 import type { ExamAttempt } from '../../api/types';
 import type { CompositeScreenProps } from '@react-navigation/native';
@@ -104,6 +106,8 @@ export default function StudentHomeScreen({ navigation }: Props) {
       >
         <Text style={styles.greeting}>Hi, {user?.name?.split(' ')[0] || 'there'} 👋</Text>
         <Text style={styles.subtitle}>Ready for your next exam?</Text>
+
+        <FestiveBanner />
 
         <SecurityQuestionReminder />
 
@@ -220,6 +224,7 @@ export default function StudentHomeScreen({ navigation }: Props) {
           </>
         )}
       </ScrollView>
+      <HomeSnow />
     </SafeAreaView>
   );
 }

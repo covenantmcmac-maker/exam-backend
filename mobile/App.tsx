@@ -7,6 +7,7 @@ import { isDarkPalette } from './src/theme';
 import { AuthProvider } from './src/context/AuthContext';
 import { DialogProvider } from './src/components/Dialog';
 import ThemePicker from './src/components/ThemePicker';
+import FestiveSplash from './src/components/festive/FestiveSplash';
 import PwaBanners from './src/pwa/PwaBanners';
 import RootNavigator from './src/navigation/RootNavigator';
 
@@ -30,6 +31,8 @@ export default function App() {
             </View>
             {/* Floating 🎨 theme switcher, shown on every screen. */}
             <ThemePicker />
+            {/* Christmas / New Year greeting, only in season. */}
+            <FestiveSplash />
           </AuthProvider>
         </DialogProvider>
       </ThemeProvider>
